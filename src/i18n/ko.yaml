@@ -1,0 +1,47 @@
+language: 한국어
+name: Home Assistant Core 자동 보안 업데이트
+description: |-
+  Home Assistant Core 업데이트를 **보안 수정이 필요할 때만** 설치합니다. 일반 릴리스는 절대 설치하지 않습니다.
+
+  다음 규칙 중 하나 이상이 참이면 업데이트를 설치합니다.
+
+  1. **Home Assistant 알림**: 공식 알림 피드(alerts.home-assistant.io)에 Home Assistant Core 자체에 대한 알림이 있고, 수정된 버전이 현재 버전보다 새롭습니다.
+  2. **CVE**: GitHub에 설치된 버전에 영향을 주는, CVE ID가 있고 심각도가 높음 또는 심각인 검토된 보안 권고가 있습니다.
+
+  규칙은 구조화된 데이터(패키지, 버전 범위, CVE ID, 심각도)만 사용하며 키워드는 사용하지 않습니다. 사용 가능한 업데이트가 수정된 버전 이상일 때만 설치합니다. 수정이 아직 출시되지 않았다면 기다리면서 알림을 남깁니다. 데이터 소스를 읽을 수 없으면 아무것도 설치하지 않고 알려 줍니다.
+
+  두 개의 `rest_command` 항목이 있는 동반 package와 Home Assistant OS 또는 Supervised가 **필요합니다**. 안내: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Home Assistant Core 업데이트 엔티티
+in_entity_desc: Home Assistant Core의 update 엔티티입니다. 이름을 바꾸지 않았다면 기본값을 그대로 두세요.
+in_alerts_name: "규칙 1: Home Assistant 알림"
+in_alerts_desc: 공식 알림 피드가 최신 버전에서 수정된 Home Assistant Core 문제를 보고하면 업데이트합니다.
+in_advisories_name: "규칙 2: CVE 보안 권고"
+in_advisories_desc: GitHub가 검토한 CVE ID가 있는 권고가 설치된 버전에 영향을 주면 업데이트합니다.
+in_severity_name: 최소 CVE 심각도
+in_severity_desc: 이 심각도보다 낮은 권고는 무시합니다.
+sev_high: 높음 및 심각
+sev_critical: 심각만
+in_backup_name: 업데이트 전 백업
+in_backup_desc: 업데이트 엔티티가 지원하면 설치 전에 백업을 만듭니다.
+in_notify_only_name: 알림만 (테스트 실행)
+in_notify_only_desc: 아무것도 설치하지 않습니다. 설치될 내용을 알림으로만 보여 줍니다.
+in_actions_name: 추가 알림 액션
+in_actions_desc: "설치 직전에 실행할 선택적 액션입니다(예: 휴대폰 알림). 변수 {{ notify_title }} 및 {{ notify_message }}를 사용할 수 있습니다."
+msg_install_title: Home Assistant 보안 업데이트를 설치하는 중
+msg_install_body: |-
+  Home Assistant Core {installed}에 보안 문제가 있습니다. 지금 {latest}을(를) 설치합니다({required}에서 수정됨). Home Assistant가 다시 시작됩니다.
+
+  {reasons}
+msg_dryrun_title: Home Assistant 보안 업데이트 사용 가능
+msg_dryrun_body: |-
+  Home Assistant Core {installed}에 보안 문제가 있습니다. 업데이트 {latest}에 수정이 포함되어 있습니다({required}에서 수정됨). 알림만 모드가 켜져 있어 아무것도 설치하지 않았습니다.
+
+  {reasons}
+msg_waiting_title: Home Assistant 보안 수정을 아직 사용할 수 없음
+msg_waiting_body: |-
+  Home Assistant Core {installed}에 보안 문제가 있지만, 수정({required})이 아직 업데이트로 제공되지 않습니다(최신 버전: {latest}). 제공되는 즉시 설치합니다.
+
+  {reasons}
+msg_error_title: 자동 보안 업데이트가 확인하지 못했습니다
+msg_error_body: "읽을 수 없음: {sources}. 아무것도 설치하지 않았습니다. package ha_security_auto_update.yaml이 설치되어 있는지, Home Assistant가 인터넷에 연결되는지 확인하세요."
+msg_no_fix: 아직 수정 없음

@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly run against the latest Home Assistant test harness.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: uv venv && uv pip install pytest-homeassistant-custom-component pyyaml
+      - name: Generated files are up to date
+        run: .venv/bin/python scripts/build.py --check
+      - name: Run blueprints in Home Assistant
+        run: .venv/bin/python -m pytest -q

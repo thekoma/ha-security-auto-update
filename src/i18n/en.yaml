@@ -1,0 +1,47 @@
+language: English
+name: Security auto-update for Home Assistant Core
+description: |-
+  Installs a Home Assistant Core update **only when a security fix requires it**. Ordinary releases are never installed.
+
+  The update is installed when at least one of these rules is true:
+
+  1. **Home Assistant alert**: the official alerts feed (alerts.home-assistant.io) has an alert for Home Assistant Core itself, and its fixed version is newer than yours.
+  2. **CVE**: GitHub has a reviewed security advisory with a CVE ID and a severity of High or Critical that affects your installed version.
+
+  The rules use only structured data (package, version ranges, CVE ID, severity), never keywords. It installs only when the available update is at least the fixed version. If the fix is not released yet, it waits and leaves a notification. If a source cannot be read, it installs nothing and tells you.
+
+  **Requires** the companion package with two `rest_command` entries and Home Assistant OS or Supervised. Instructions: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Home Assistant Core update entity
+in_entity_desc: The update entity of Home Assistant Core. Leave the default unless you renamed it.
+in_alerts_name: "Rule 1: Home Assistant alerts"
+in_alerts_desc: Update when the official alerts feed reports a problem in Home Assistant Core that is fixed in a newer version.
+in_advisories_name: "Rule 2: CVE security advisories"
+in_advisories_desc: Update when a GitHub-reviewed advisory with a CVE ID affects the installed version.
+in_severity_name: Minimum CVE severity
+in_severity_desc: Advisories below this severity are ignored.
+sev_high: High and Critical
+sev_critical: Critical only
+in_backup_name: Back up before updating
+in_backup_desc: Create a backup before installing, when the update entity supports it.
+in_notify_only_name: Notify only (dry run)
+in_notify_only_desc: Do not install anything. Only show a notification with what would be installed.
+in_actions_name: Extra notification actions
+in_actions_desc: "Optional actions to run right before the update is installed, for example a notification to your phone. You can use the variables {{ notify_title }} and {{ notify_message }}."
+msg_install_title: Installing a Home Assistant security update
+msg_install_body: |-
+  Home Assistant Core {installed} is affected by a security problem. Installing {latest} now (fixed in {required}). Home Assistant will restart.
+
+  {reasons}
+msg_dryrun_title: Home Assistant security update available
+msg_dryrun_body: |-
+  Home Assistant Core {installed} is affected by a security problem. Update {latest} contains the fix (fixed in {required}). Notify-only mode is on, so nothing was installed.
+
+  {reasons}
+msg_waiting_title: Home Assistant security fix not available yet
+msg_waiting_body: |-
+  Home Assistant Core {installed} is affected by a security problem, but the fix ({required}) is not available as an update yet (latest: {latest}). It will be installed as soon as it is.
+
+  {reasons}
+msg_error_title: Security auto-update could not check for problems
+msg_error_body: "Could not read: {sources}. Nothing was installed. Check that the package ha_security_auto_update.yaml is installed and that Home Assistant can reach the internet."
+msg_no_fix: no fix yet

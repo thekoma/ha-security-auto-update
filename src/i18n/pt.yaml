@@ -1,0 +1,47 @@
+language: Português
+name: Atualização automática de segurança para o Home Assistant Core
+description: |-
+  Instala uma atualização do Home Assistant Core **apenas quando uma correção de segurança a exige**. As versões normais nunca são instaladas.
+
+  A atualização é instalada quando pelo menos uma destas regras é verdadeira:
+
+  1. **Alerta do Home Assistant**: o feed oficial de alertas (alerts.home-assistant.io) contém um alerta para o próprio Home Assistant Core, e a versão corrigida é mais recente do que a sua.
+  2. **CVE**: o GitHub tem um aviso de segurança revisto, com um ID CVE e gravidade Alta ou Crítica, que afeta a versão instalada.
+
+  As regras usam apenas dados estruturados (pacote, intervalos de versões, ID CVE, gravidade), nunca palavras-chave. Só instala se a atualização disponível for pelo menos a versão corrigida. Se a correção ainda não tiver sido publicada, espera e deixa uma notificação. Se uma fonte não puder ser lida, não instala nada e avisa-o.
+
+  **Requer** o package complementar com duas entradas `rest_command` e o Home Assistant OS ou Supervised. Instruções: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Entidade de atualização do Home Assistant Core
+in_entity_desc: A entidade update do Home Assistant Core. Mantenha o valor predefinido, a menos que a tenha renomeado.
+in_alerts_name: "Regra 1: alertas do Home Assistant"
+in_alerts_desc: Atualizar quando o feed oficial de alertas reportar um problema do Home Assistant Core corrigido numa versão mais recente.
+in_advisories_name: "Regra 2: avisos de segurança CVE"
+in_advisories_desc: Atualizar quando um aviso revisto pelo GitHub, com um ID CVE, afetar a versão instalada.
+in_severity_name: Gravidade mínima da CVE
+in_severity_desc: Os avisos abaixo desta gravidade são ignorados.
+sev_high: Alta e Crítica
+sev_critical: Apenas Crítica
+in_backup_name: Cópia de segurança antes de atualizar
+in_backup_desc: Criar uma cópia de segurança antes de instalar, se a entidade update o suportar.
+in_notify_only_name: Apenas notificar (teste)
+in_notify_only_desc: Não instalar nada. Mostrar apenas uma notificação com o que seria instalado.
+in_actions_name: Ações de notificação adicionais
+in_actions_desc: "Ações opcionais executadas imediatamente antes da instalação, por exemplo uma notificação no telemóvel. Pode usar as variáveis {{ notify_title }} e {{ notify_message }}."
+msg_install_title: A instalar uma atualização de segurança do Home Assistant
+msg_install_body: |-
+  O Home Assistant Core {installed} é afetado por um problema de segurança. A instalar agora a {latest} (corrigido na {required}). O Home Assistant vai reiniciar.
+
+  {reasons}
+msg_dryrun_title: Atualização de segurança do Home Assistant disponível
+msg_dryrun_body: |-
+  O Home Assistant Core {installed} é afetado por um problema de segurança. A atualização {latest} contém a correção (corrigido na {required}). O modo apenas notificar está ativo, por isso nada foi instalado.
+
+  {reasons}
+msg_waiting_title: Correção de segurança do Home Assistant ainda não disponível
+msg_waiting_body: |-
+  O Home Assistant Core {installed} é afetado por um problema de segurança, mas a correção ({required}) ainda não está disponível como atualização (versão mais recente: {latest}). Será instalada assim que estiver.
+
+  {reasons}
+msg_error_title: A atualização automática de segurança não conseguiu verificar
+msg_error_body: "Não foi possível ler: {sources}. Nada foi instalado. Verifique se o package ha_security_auto_update.yaml está instalado e se o Home Assistant tem acesso à internet."
+msg_no_fix: ainda sem correção

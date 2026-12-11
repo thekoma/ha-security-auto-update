@@ -1,0 +1,47 @@
+language: Magyar
+name: Automatikus biztonsági frissítések a Home Assistant Core-hoz
+description: |-
+  A Home Assistant Core frissítését **csak akkor telepíti, ha egy biztonsági javítás megköveteli**. A szokásos kiadásokat soha nem telepíti.
+
+  A frissítés akkor települ, ha az alábbi szabályok közül legalább egy teljesül:
+
+  1. **Home Assistant riasztás**: a hivatalos riasztási hírcsatorna (alerts.home-assistant.io) riasztást tartalmaz magáról a Home Assistant Core-ról, és a javított verzió újabb, mint a tiéd.
+  2. **CVE**: a GitHubon van egy ellenőrzött biztonsági közlemény CVE-azonosítóval és Magas vagy Kritikus súlyossággal, amely érinti a telepített verziót.
+
+  A szabályok csak strukturált adatokat használnak (csomag, verziótartományok, CVE-azonosító, súlyosság), kulcsszavakat soha. Csak akkor telepít, ha az elérhető frissítés legalább a javított verzió. Ha a javítás még nem jelent meg, az automatizálás vár, és értesítést hagy. Ha egy forrás nem olvasható, semmit nem telepít, és értesít.
+
+  **Szükséges hozzá** a kiegészítő package két `rest_command` bejegyzéssel, valamint Home Assistant OS vagy Supervised. Útmutató: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: A Home Assistant Core frissítési entitása
+in_entity_desc: A Home Assistant Core update entitása. Hagyd az alapértelmezett értéket, hacsak át nem nevezted.
+in_alerts_name: "1. szabály: Home Assistant riasztások"
+in_alerts_desc: Frissítés, ha a hivatalos riasztási hírcsatorna a Home Assistant Core olyan hibáját jelzi, amely egy újabb verzióban javítva van.
+in_advisories_name: "2. szabály: CVE biztonsági közlemények"
+in_advisories_desc: Frissítés, ha egy GitHub által ellenőrzött, CVE-azonosítóval rendelkező közlemény érinti a telepített verziót.
+in_severity_name: Minimális CVE-súlyosság
+in_severity_desc: Az ennél alacsonyabb súlyosságú közleményeket figyelmen kívül hagyja.
+sev_high: Magas és Kritikus
+sev_critical: Csak Kritikus
+in_backup_name: Biztonsági mentés frissítés előtt
+in_backup_desc: Biztonsági mentés készítése telepítés előtt, ha a frissítési entitás támogatja.
+in_notify_only_name: Csak értesítés (próbafuttatás)
+in_notify_only_desc: Semmit nem telepít. Csak értesítést jelenít meg arról, mi települne.
+in_actions_name: További értesítési műveletek
+in_actions_desc: "Opcionális műveletek közvetlenül a telepítés előtt, például értesítés a telefonodra. Használhatod a {{ notify_title }} és {{ notify_message }} változókat."
+msg_install_title: Home Assistant biztonsági frissítés telepítése
+msg_install_body: |-
+  A Home Assistant Core {installed} biztonsági hibát tartalmaz. Most települ a(z) {latest} (javítva: {required}). A Home Assistant újraindul.
+
+  {reasons}
+msg_dryrun_title: Elérhető egy Home Assistant biztonsági frissítés
+msg_dryrun_body: |-
+  A Home Assistant Core {installed} biztonsági hibát tartalmaz. A(z) {latest} frissítés tartalmazza a javítást (javítva: {required}). A Csak értesítés mód be van kapcsolva, ezért semmi nem települt.
+
+  {reasons}
+msg_waiting_title: A Home Assistant biztonsági javítása még nem érhető el
+msg_waiting_body: |-
+  A Home Assistant Core {installed} biztonsági hibát tartalmaz, de a javítás ({required}) még nem érhető el frissítésként (legújabb verzió: {latest}). Amint elérhető lesz, települ.
+
+  {reasons}
+msg_error_title: Az automatikus biztonsági frissítés nem tudta elvégezni az ellenőrzést
+msg_error_body: "Nem olvasható: {sources}. Semmi nem települt. Ellenőrizd, hogy a ha_security_auto_update.yaml package telepítve van-e, és hogy a Home Assistant eléri-e az internetet."
+msg_no_fix: még nincs javítás

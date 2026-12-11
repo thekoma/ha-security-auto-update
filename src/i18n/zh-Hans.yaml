@@ -1,0 +1,47 @@
+language: 简体中文
+name: Home Assistant Core 自动安全更新
+description: |-
+  **仅在安全修复需要时**才安装 Home Assistant Core 更新。普通版本永远不会被安装。
+
+  只要满足以下任一规则，就会安装更新：
+
+  1. **Home Assistant 警报**：官方警报源（alerts.home-assistant.io）中有针对 Home Assistant Core 本身的警报，且修复版本比你当前的版本新。
+  2. **CVE**：GitHub 上有一条经过审核的安全公告，带有 CVE 编号，严重程度为“高”或“严重”，并影响你当前安装的版本。
+
+  规则只使用结构化数据（软件包、版本范围、CVE 编号、严重程度），从不使用关键词。只有当可用更新不低于修复版本时才会安装。如果修复尚未发布，自动化会等待并留下通知。如果某个数据源无法读取，则不会安装任何内容，并会通知你。
+
+  **需要**配套的 package（包含两个 `rest_command` 条目），以及 Home Assistant OS 或 Supervised。说明：https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Home Assistant Core 更新实体
+in_entity_desc: Home Assistant Core 的 update 实体。除非你重命名过，否则保留默认值。
+in_alerts_name: 规则 1：Home Assistant 警报
+in_alerts_desc: 当官方警报源报告 Home Assistant Core 的问题且该问题已在更新版本中修复时，进行更新。
+in_advisories_name: 规则 2：CVE 安全公告
+in_advisories_desc: 当一条经 GitHub 审核、带有 CVE 编号的公告影响当前安装的版本时，进行更新。
+in_severity_name: CVE 最低严重程度
+in_severity_desc: 低于此严重程度的公告将被忽略。
+sev_high: 高和严重
+sev_critical: 仅严重
+in_backup_name: 更新前备份
+in_backup_desc: 如果更新实体支持，在安装前创建备份。
+in_notify_only_name: 仅通知（试运行）
+in_notify_only_desc: 不安装任何内容，只显示一条通知，说明将会安装什么。
+in_actions_name: 额外的通知动作
+in_actions_desc: "可选动作，在安装前立即执行，例如向手机发送通知。可以使用变量 {{ notify_title }} 和 {{ notify_message }}。"
+msg_install_title: 正在安装 Home Assistant 安全更新
+msg_install_body: |-
+  Home Assistant Core {installed} 存在安全问题。正在安装 {latest}（已在 {required} 中修复）。Home Assistant 将会重启。
+
+  {reasons}
+msg_dryrun_title: 有可用的 Home Assistant 安全更新
+msg_dryrun_body: |-
+  Home Assistant Core {installed} 存在安全问题。更新 {latest} 包含修复（已在 {required} 中修复）。已开启仅通知模式，因此未安装任何内容。
+
+  {reasons}
+msg_waiting_title: Home Assistant 安全修复尚不可用
+msg_waiting_body: |-
+  Home Assistant Core {installed} 存在安全问题，但修复（{required}）尚未作为更新提供（最新版本：{latest}）。一旦可用将立即安装。
+
+  {reasons}
+msg_error_title: 自动安全更新无法完成检查
+msg_error_body: "无法读取：{sources}。未安装任何内容。请检查 package ha_security_auto_update.yaml 是否已安装，以及 Home Assistant 是否能访问互联网。"
+msg_no_fix: 暂无修复

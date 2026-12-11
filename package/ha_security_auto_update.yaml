@@ -1,0 +1,24 @@
+# Home Assistant Security Auto-Update: data sources
+# https://github.com/thekoma/ha-security-auto-update
+#
+# Two read-only HTTP queries used by the "Security auto-update" blueprint.
+# Neither sends anything about your installation except the installed
+# Home Assistant Core version (to GitHub, for the advisory lookup).
+
+rest_command:
+  # Official Home Assistant alerts feed (the same feed that drives Repairs).
+  ha_security_auto_update_alerts:
+    url: "https://alerts.home-assistant.io/alerts.json"
+    method: get
+    timeout: 30
+
+  # GitHub-reviewed security advisories for the PyPI package "homeassistant".
+  # GitHub matches the version ranges server-side: it returns only advisories
+  # that affect the exact version passed in `version`.
+  ha_security_auto_update_advisories:
+    url: "https://api.github.com/advisories?type=reviewed&ecosystem=pip&affects=homeassistant@{{ version }}&per_page=100"
+    method: get
+    timeout: 30
+    headers:
+      Accept: "application/vnd.github+json"
+      X-GitHub-Api-Version: "2022-11-28"

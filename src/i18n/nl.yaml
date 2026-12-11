@@ -1,0 +1,47 @@
+language: Nederlands
+name: Automatische beveiligingsupdates voor Home Assistant Core
+description: |-
+  Installeert een update van Home Assistant Core **alleen wanneer een beveiligingsoplossing dat vereist**. Gewone releases worden nooit geïnstalleerd.
+
+  De update wordt geïnstalleerd wanneer minstens één van deze regels waar is:
+
+  1. **Home Assistant-waarschuwing**: de officiële waarschuwingsfeed (alerts.home-assistant.io) bevat een waarschuwing voor Home Assistant Core zelf, en de opgeloste versie is nieuwer dan de jouwe.
+  2. **CVE**: GitHub heeft een beoordeeld beveiligingsadvies met een CVE-ID en ernst Hoog of Kritiek dat je geïnstalleerde versie treft.
+
+  De regels gebruiken alleen gestructureerde gegevens (pakket, versiebereiken, CVE-ID, ernst), nooit trefwoorden. Er wordt alleen geïnstalleerd als de beschikbare update minstens de opgeloste versie is. Is de oplossing nog niet uitgebracht, dan wacht de automatisering en laat een melding achter. Kan een bron niet gelezen worden, dan wordt niets geïnstalleerd en krijg je een melding.
+
+  **Vereist** het bijbehorende package met twee `rest_command`-items en Home Assistant OS of Supervised. Instructies: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Update-entiteit van Home Assistant Core
+in_entity_desc: De update-entiteit van Home Assistant Core. Laat de standaardwaarde staan, tenzij je haar hebt hernoemd.
+in_alerts_name: "Regel 1: Home Assistant-waarschuwingen"
+in_alerts_desc: Bijwerken wanneer de officiële waarschuwingsfeed een probleem in Home Assistant Core meldt dat in een nieuwere versie is opgelost.
+in_advisories_name: "Regel 2: CVE-beveiligingsadviezen"
+in_advisories_desc: Bijwerken wanneer een door GitHub beoordeeld advies met een CVE-ID de geïnstalleerde versie treft.
+in_severity_name: Minimale CVE-ernst
+in_severity_desc: Adviezen onder deze ernst worden genegeerd.
+sev_high: Hoog en Kritiek
+sev_critical: Alleen Kritiek
+in_backup_name: Back-up vóór het bijwerken
+in_backup_desc: Maak een back-up vóór de installatie, als de update-entiteit dat ondersteunt.
+in_notify_only_name: Alleen melden (proefrun)
+in_notify_only_desc: Niets installeren. Alleen een melding tonen van wat geïnstalleerd zou worden.
+in_actions_name: Extra meldingsacties
+in_actions_desc: "Optionele acties die vlak voor de installatie worden uitgevoerd, bijvoorbeeld een melding op je telefoon. Je kunt de variabelen {{ notify_title }} en {{ notify_message }} gebruiken."
+msg_install_title: Beveiligingsupdate voor Home Assistant wordt geïnstalleerd
+msg_install_body: |-
+  Home Assistant Core {installed} heeft een beveiligingsprobleem. {latest} wordt nu geïnstalleerd (opgelost in {required}). Home Assistant wordt opnieuw gestart.
+
+  {reasons}
+msg_dryrun_title: Beveiligingsupdate voor Home Assistant beschikbaar
+msg_dryrun_body: |-
+  Home Assistant Core {installed} heeft een beveiligingsprobleem. Update {latest} bevat de oplossing (opgelost in {required}). De modus Alleen melden staat aan, dus er is niets geïnstalleerd.
+
+  {reasons}
+msg_waiting_title: Beveiligingsoplossing voor Home Assistant nog niet beschikbaar
+msg_waiting_body: |-
+  Home Assistant Core {installed} heeft een beveiligingsprobleem, maar de oplossing ({required}) is nog niet als update beschikbaar (nieuwste versie: {latest}). Ze wordt geïnstalleerd zodra ze beschikbaar is.
+
+  {reasons}
+msg_error_title: Automatische beveiligingsupdates konden niet controleren
+msg_error_body: "Kon niet lezen: {sources}. Er is niets geïnstalleerd. Controleer of het package ha_security_auto_update.yaml is geïnstalleerd en of Home Assistant het internet kan bereiken."
+msg_no_fix: nog geen oplossing

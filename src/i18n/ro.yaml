@@ -1,0 +1,47 @@
+language: Română
+name: Actualizări automate de securitate pentru Home Assistant Core
+description: |-
+  Instalează o actualizare Home Assistant Core **doar când o corecție de securitate o cere**. Versiunile obișnuite nu sunt instalate niciodată.
+
+  Actualizarea este instalată când cel puțin una dintre aceste reguli este adevărată:
+
+  1. **Alertă Home Assistant**: fluxul oficial de alerte (alerts.home-assistant.io) conține o alertă pentru Home Assistant Core însuși, iar versiunea corectată este mai nouă decât a ta.
+  2. **CVE**: GitHub are un aviz de securitate verificat, cu un ID CVE și gravitate Ridicată sau Critică, care afectează versiunea instalată.
+
+  Regulile folosesc doar date structurate (pachet, intervale de versiuni, ID CVE, gravitate), niciodată cuvinte cheie. Instalează doar dacă actualizarea disponibilă este cel puțin versiunea corectată. Dacă corecția nu a fost încă lansată, automatizarea așteaptă și lasă o notificare. Dacă o sursă nu poate fi citită, nu instalează nimic și te anunță.
+
+  **Necesită** pachetul (package) însoțitor cu două intrări `rest_command` și Home Assistant OS sau Supervised. Instrucțiuni: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Entitatea de actualizare Home Assistant Core
+in_entity_desc: Entitatea update a Home Assistant Core. Păstrează valoarea implicită, dacă nu ai redenumit-o.
+in_alerts_name: "Regula 1: alerte Home Assistant"
+in_alerts_desc: Actualizează când fluxul oficial de alerte raportează o problemă în Home Assistant Core corectată într-o versiune mai nouă.
+in_advisories_name: "Regula 2: avize de securitate CVE"
+in_advisories_desc: Actualizează când un aviz verificat de GitHub, cu un ID CVE, afectează versiunea instalată.
+in_severity_name: Gravitatea minimă CVE
+in_severity_desc: Avizele sub această gravitate sunt ignorate.
+sev_high: Ridicată și Critică
+sev_critical: Doar Critică
+in_backup_name: Backup înainte de actualizare
+in_backup_desc: Creează un backup înainte de instalare, dacă entitatea update permite.
+in_notify_only_name: Doar notificare (test)
+in_notify_only_desc: Nu instala nimic. Afișează doar o notificare cu ce ar fi instalat.
+in_actions_name: Acțiuni de notificare suplimentare
+in_actions_desc: "Acțiuni opționale executate chiar înainte de instalare, de exemplu o notificare pe telefon. Poți folosi variabilele {{ notify_title }} și {{ notify_message }}."
+msg_install_title: Se instalează o actualizare de securitate Home Assistant
+msg_install_body: |-
+  Home Assistant Core {installed} este afectat de o problemă de securitate. Se instalează acum {latest} (corectat în {required}). Home Assistant va reporni.
+
+  {reasons}
+msg_dryrun_title: Actualizare de securitate Home Assistant disponibilă
+msg_dryrun_body: |-
+  Home Assistant Core {installed} este afectat de o problemă de securitate. Actualizarea {latest} conține corecția (corectat în {required}). Modul Doar notificare este activ, deci nu s-a instalat nimic.
+
+  {reasons}
+msg_waiting_title: Corecția de securitate Home Assistant nu este încă disponibilă
+msg_waiting_body: |-
+  Home Assistant Core {installed} este afectat de o problemă de securitate, dar corecția ({required}) nu este încă disponibilă ca actualizare (cea mai nouă versiune: {latest}). Va fi instalată imediat ce va fi disponibilă.
+
+  {reasons}
+msg_error_title: Actualizarea automată de securitate nu a putut verifica
+msg_error_body: "Nu s-a putut citi: {sources}. Nu s-a instalat nimic. Verifică dacă pachetul ha_security_auto_update.yaml este instalat și dacă Home Assistant are acces la internet."
+msg_no_fix: încă fără corecție

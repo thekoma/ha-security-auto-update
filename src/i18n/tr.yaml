@@ -1,0 +1,47 @@
+language: Türkçe
+name: Home Assistant Core için otomatik güvenlik güncellemeleri
+description: |-
+  Home Assistant Core güncellemesini **yalnızca bir güvenlik düzeltmesi gerektirdiğinde** yükler. Normal sürümler asla yüklenmez.
+
+  Güncelleme, aşağıdaki kurallardan en az biri doğru olduğunda yüklenir:
+
+  1. **Home Assistant uyarısı**: resmi uyarı akışında (alerts.home-assistant.io) doğrudan Home Assistant Core için bir uyarı var ve düzeltilmiş sürüm sizinkinden daha yeni.
+  2. **CVE**: GitHub'da, yüklü sürümü etkileyen, CVE kimliği olan ve önem derecesi Yüksek veya Kritik olan incelenmiş bir güvenlik bildirimi var.
+
+  Kurallar yalnızca yapılandırılmış verileri (paket, sürüm aralıkları, CVE kimliği, önem derecesi) kullanır, asla anahtar kelime kullanmaz. Yalnızca mevcut güncelleme en az düzeltilmiş sürüm ise yükler. Düzeltme henüz yayımlanmadıysa otomasyon bekler ve bir bildirim bırakır. Bir kaynak okunamazsa hiçbir şey yüklemez ve sizi bilgilendirir.
+
+  İki `rest_command` girdisi içeren yardımcı package ve Home Assistant OS ya da Supervised **gerektirir**. Talimatlar: https://github.com/thekoma/ha-security-auto-update
+in_entity_name: Home Assistant Core güncelleme varlığı
+in_entity_desc: Home Assistant Core'un update varlığı. Yeniden adlandırmadıysanız varsayılan değeri bırakın.
+in_alerts_name: "Kural 1: Home Assistant uyarıları"
+in_alerts_desc: Resmi uyarı akışı, Home Assistant Core'da daha yeni bir sürümde düzeltilmiş bir sorun bildirdiğinde güncelle.
+in_advisories_name: "Kural 2: CVE güvenlik bildirimleri"
+in_advisories_desc: GitHub tarafından incelenmiş, CVE kimliği olan bir bildirim yüklü sürümü etkilediğinde güncelle.
+in_severity_name: En düşük CVE önem derecesi
+in_severity_desc: Bu önem derecesinin altındaki bildirimler yok sayılır.
+sev_high: Yüksek ve Kritik
+sev_critical: Yalnızca Kritik
+in_backup_name: Güncellemeden önce yedekle
+in_backup_desc: Güncelleme varlığı destekliyorsa yüklemeden önce bir yedek oluştur.
+in_notify_only_name: Yalnızca bildir (deneme)
+in_notify_only_desc: Hiçbir şey yükleme. Yalnızca neyin yükleneceğini gösteren bir bildirim göster.
+in_actions_name: Ek bildirim eylemleri
+in_actions_desc: "Yüklemeden hemen önce çalışan isteğe bağlı eylemler, örneğin telefonunuza bir bildirim. {{ notify_title }} ve {{ notify_message }} değişkenlerini kullanabilirsiniz."
+msg_install_title: Home Assistant güvenlik güncellemesi yükleniyor
+msg_install_body: |-
+  Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor. {latest} şimdi yükleniyor ({required} sürümünde düzeltildi). Home Assistant yeniden başlatılacak.
+
+  {reasons}
+msg_dryrun_title: Home Assistant güvenlik güncellemesi mevcut
+msg_dryrun_body: |-
+  Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor. {latest} güncellemesi düzeltmeyi içeriyor ({required} sürümünde düzeltildi). Yalnızca bildir modu açık, bu yüzden hiçbir şey yüklenmedi.
+
+  {reasons}
+msg_waiting_title: Home Assistant güvenlik düzeltmesi henüz mevcut değil
+msg_waiting_body: |-
+  Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor, ancak düzeltme ({required}) henüz güncelleme olarak mevcut değil (en son sürüm: {latest}). Mevcut olur olmaz yüklenecek.
+
+  {reasons}
+msg_error_title: Otomatik güvenlik güncellemesi kontrol yapamadı
+msg_error_body: "Okunamadı: {sources}. Hiçbir şey yüklenmedi. ha_security_auto_update.yaml package'ının yüklü olduğunu ve Home Assistant'ın internete erişebildiğini kontrol edin."
+msg_no_fix: henüz düzeltme yok

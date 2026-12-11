@@ -1,0 +1,286 @@
+blueprint:
+  name: @@name@@
+  description: @@description@@
+  domain: automation
+  author: thekoma
+  homeassistant:
+    min_version: "2024.10.0"
+  source_url: https://github.com/thekoma/ha-security-auto-update/blob/main/blueprints/automation/security_auto_update_%%lang%%.yaml
+  input:
+    update_entity:
+      name: @@in_entity_name@@
+      description: @@in_entity_desc@@
+      default: update.home_assistant_core_update
+      selector:
+        entity:
+          filter:
+            - domain: update
+    use_alerts:
+      name: @@in_alerts_name@@
+      description: @@in_alerts_desc@@
+      default: true
+      selector:
+        boolean: {}
+    use_advisories:
+      name: @@in_advisories_name@@
+      description: @@in_advisories_desc@@
+      default: true
+      selector:
+        boolean: {}
+    min_severity:
+      name: @@in_severity_name@@
+      description: @@in_severity_desc@@
+      default: high
+      selector:
+        select:
+          mode: list
+          options:
+            - value: high
+              label: @@sev_high@@
+            - value: critical
+              label: @@sev_critical@@
+    backup:
+      name: @@in_backup_name@@
+      description: @@in_backup_desc@@
+      default: true
+      selector:
+        boolean: {}
+    notify_only:
+      name: @@in_notify_only_name@@
+      description: @@in_notify_only_desc@@
+      default: false
+      selector:
+        boolean: {}
+    notify_actions:
+      name: @@in_actions_name@@
+      description: @@in_actions_desc@@
+      default: []
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/30"
+    id: schedule
+  - trigger: homeassistant
+    event: start
+    id: start
+  - trigger: event
+    event_type: repairs_issue_registry_updated
+    event_data:
+      domain: homeassistant_alerts
+    id: repairs
+  - trigger: state
+    entity_id: !input update_entity
+    attribute: latest_version
+    id: update_entity
+
+variables:
+  update_entity: !input update_entity
+  use_alerts: !input use_alerts
+  use_advisories: !input use_advisories
+  min_severity: !input min_severity
+  do_backup: !input backup
+  notify_only: !input notify_only
+  notification_id: ha_security_auto_update
+  t_install_title: @@msg_install_title@@
+  t_install_body: @@msg_install_body@@
+  t_dryrun_title: @@msg_dryrun_title@@
+  t_dryrun_body: @@msg_dryrun_body@@
+  t_waiting_title: @@msg_waiting_title@@
+  t_waiting_body: @@msg_waiting_body@@
+  t_error_title: @@msg_error_title@@
+  t_error_body: @@msg_error_body@@
+  t_no_fix: @@msg_no_fix@@
+
+actions:
+  # Give update entities time to load after a restart.
+  - if:
+      - condition: template
+        value_template: "{{ trigger is defined and trigger.id == 'start' }}"
+    then:
+      - delay: "00:02:00"
+
+  - variables:
+      installed: "{{ state_attr(update_entity, 'installed_version') | default('', true) | string }}"
+  - condition: template
+    value_template: "{{ installed not in ['', 'None'] }}"
+
+  # --- Source 1: official Home Assistant alerts feed -----------------------
+  - if:
+      - condition: template
+        value_template: "{{ use_alerts }}"
+    then:
+      - action: rest_command.ha_security_auto_update_alerts
+        response_variable: alerts_resp
+        continue_on_error: true
+
+  # --- Source 2: GitHub-reviewed security advisories (CVE) -----------------
+  - if:
+      - condition: template
+        value_template: "{{ use_advisories }}"
+    then:
+      - action: rest_command.ha_security_auto_update_advisories
+        data:
+          version: "{{ installed }}"
+        response_variable: advisories_resp
+        continue_on_error: true
+
+  # Parse the responses. JSON served with another content type arrives as text.
+  - variables:
+      alerts_data: >-
+        {% set c = alerts_resp.content if alerts_resp is defined and alerts_resp.status == 200 else none %}
+        {{ {'v': c | from_json(default=none) if c is string else c} }}
+      advisories_data: >-
+        {% set c = advisories_resp.content if advisories_resp is defined and advisories_resp.status == 200 else none %}
+        {{ {'v': c | from_json(default=none) if c is string else c} }}
+  - variables:
+      alerts_ok: "{{ not use_alerts or alerts_data.v is list }}"
+      advisories_ok: "{{ not use_advisories or advisories_data.v is list }}"
+      # Rule 1: an alert for Home Assistant Core itself (package "homeassistant")
+      # whose resolved_in_version is newer than the installed version.
+      alert_hits: >-
+        {% set ns = namespace(hits=[]) %}
+        {% if use_alerts and alerts_ok %}
+          {% for a in alerts_data.v if a is mapping %}
+            {% set ha = a.homeassistant if a.homeassistant is defined and a.homeassistant is mapping else {} %}
+            {% set pkgs = (a.integrations if a.integrations is defined and a.integrations is list else [])
+                 | select('mapping') | selectattr('package', 'defined') | map(attribute='package') | list %}
+            {% if 'homeassistant' in pkgs and ha.resolved_in_version is defined
+                  and version(installed) < version(ha.resolved_in_version | string)
+                  and (ha.affected_from_version is not defined
+                       or version(installed) >= version(ha.affected_from_version | string)) %}
+              {% set ns.hits = ns.hits + [{
+                   'source': 'alert',
+                   'id': a.id | default('alert') | string,
+                   'title': a.title | default(a.id) | string,
+                   'fixed': ha.resolved_in_version | string }] %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.hits }}
+      # Rule 2: a reviewed, non-withdrawn GitHub advisory with a CVE ID and a
+      # severity at or above the threshold, affecting the installed version.
+      advisory_hits: >-
+        {% set severities = ['critical'] if min_severity == 'critical' else ['high', 'critical'] %}
+        {% set ns = namespace(hits=[]) %}
+        {% if use_advisories and advisories_ok %}
+          {% for a in advisories_data.v if a is mapping %}
+            {% if a.cve_id and a.withdrawn_at is none and (a.severity | string | lower) in severities %}
+              {% for v in a.vulnerabilities | default([]) if v is mapping and v.package is mapping
+                   and v.package.ecosystem == 'pip' and (v.package.name | string | lower) == 'homeassistant' %}
+                {% set fixed = v.first_patched_version %}
+                {% if fixed is none or version(installed) < version(fixed | string) %}
+                  {% set ns.hits = ns.hits + [{
+                       'source': 'advisory',
+                       'id': a.cve_id | string,
+                       'title': (a.summary | default(a.ghsa_id)) | string,
+                       'fixed': (fixed | string) if fixed is not none else none }] %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.hits }}
+
+  - variables:
+      hits: "{{ alert_hits + advisory_hits }}"
+      # Wrapped in a mapping so that a version such as "2026.10" is never parsed as a number.
+      required: >-
+        {% set ns = namespace(v='') %}
+        {% for h in hits if h.fixed is not none %}
+          {% if ns.v == '' or version(h.fixed) > version(ns.v) %}{% set ns.v = h.fixed %}{% endif %}
+        {% endfor %}
+        {{ {'v': ns.v} }}
+      latest: "{{ state_attr(update_entity, 'latest_version') | default('', true) | string }}"
+      update_ready: >-
+        {{ required.v != '' and is_state(update_entity, 'on')
+           and not state_attr(update_entity, 'in_progress')
+           and latest not in ['', 'None'] and version(latest) >= version(required.v) }}
+      supports_backup: >-
+        {{ (state_attr(update_entity, 'supported_features') | int(0)) | bitwise_and(8) > 0 }}
+      reasons: >-
+        {% set ns = namespace(lines=[]) %}
+        {% for h in hits %}
+          {% set ns.lines = ns.lines + ['- ' ~ h.id ~ ': ' ~ h.title ~ ' → ' ~ (h.fixed if h.fixed is not none else t_no_fix)] %}
+        {% endfor %}
+        {{ ns.lines | join('\n') }}
+      sources_failed: >-
+        {{ ([] if alerts_ok else ['alerts.home-assistant.io'])
+           + ([] if advisories_ok else ['api.github.com/advisories']) }}
+
+  # A source that cannot be read is reported. Missing data never installs anything.
+  - if:
+      - condition: template
+        value_template: "{{ sources_failed | length > 0 }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notification_id }}_error"
+          title: "{{ t_error_title }}"
+          message: "{{ t_error_body | replace('{sources}', sources_failed | join(', ')) }}"
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ notification_id }}_error"
+
+  - choose:
+      # Nothing affects the installed version.
+      - conditions:
+          - condition: template
+            value_template: "{{ hits | length == 0 }}"
+        sequence:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "{{ notification_id }}"
+
+      # An update that contains the fix is available: install it (or only report it).
+      - conditions:
+          - condition: template
+            value_template: "{{ update_ready }}"
+        sequence:
+          - variables:
+              notify_title: "{{ t_dryrun_title if notify_only else t_install_title }}"
+              notify_message: >-
+                {{ (t_dryrun_body if notify_only else t_install_body)
+                   | replace('{installed}', installed) | replace('{latest}', latest)
+                   | replace('{required}', required.v) | replace('{reasons}', reasons) }}
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ notification_id }}"
+              title: "{{ notify_title }}"
+              message: "{{ notify_message }}"
+          - if:
+              - condition: template
+                value_template: "{{ not notify_only }}"
+            then:
+              - choose:
+                  - conditions: []
+                    sequence: !input notify_actions
+              - if:
+                  - condition: template
+                    value_template: "{{ do_backup and supports_backup }}"
+                then:
+                  - action: update.install
+                    target:
+                      entity_id: "{{ update_entity }}"
+                    data:
+                      backup: true
+                else:
+                  - action: update.install
+                    target:
+                      entity_id: "{{ update_entity }}"
+
+    # Affected, but no update with the fix is available yet: wait and report.
+    default:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notification_id }}"
+          title: "{{ t_waiting_title }}"
+          message: >-
+            {{ t_waiting_body
+               | replace('{installed}', installed) | replace('{latest}', latest if latest not in ['', 'None'] else '-')
+               | replace('{required}', required.v if required.v != '' else t_no_fix) | replace('{reasons}', reasons) }}
