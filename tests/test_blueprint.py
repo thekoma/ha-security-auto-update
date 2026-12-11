@@ -20,11 +20,26 @@ from pytest_homeassistant_custom_component.common import async_mock_service
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 ROOT = Path(__file__).resolve().parent.parent
-BLUEPRINTS = sorted((ROOT / "blueprints" / "automation").glob("security_auto_update_*.yaml"))
+BLUEPRINT = ROOT / "blueprints" / "automation" / "security_auto_update.yaml"
 PACKAGE = ROOT / "package" / "ha_security_auto_update.yaml"
 ALERTS_URL = "https://alerts.home-assistant.io/alerts.json"
 ADVISORIES_URL = "https://api.github.com/advisories"
 ENTITY = "update.home_assistant_core_update"
+SENSOR = "sensor.current_version"
+MEMORY = "input_text.sau_memory"
+# Records the variables "My actions" receive.
+CUSTOM_ACTION = {
+    "action": "test.notify",
+    "data": {
+        "stage": "{{ stage }}",
+        "installed": "{{ installed }}",
+        "required": "{{ required.v }}",
+        "fix_available": "{{ fix_available }}",
+        "hits": "{{ hits | map(attribute='id') | join(',') }}",
+        "title": "{{ notify_title }}",
+        "message": "{{ notify_message }}",
+    },
+}
 FEATURES_INSTALL_AND_BACKUP = 1 | 8
 JSON_HEADERS = {"Content-Type": "application/json"}
 
@@ -66,13 +81,12 @@ def advisory(**overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def blueprint_path(hass: HomeAssistant, tmp_path: Path, request: pytest.FixtureRequest) -> str:
-    source = getattr(request, "param", ROOT / "blueprints" / "automation" / "security_auto_update_en.yaml")
+def blueprint_path(hass: HomeAssistant, tmp_path: Path) -> str:
     hass.config.config_dir = str(tmp_path)
-    target = tmp_path / "blueprints" / "automation" / "thekoma" / source.name
+    target = tmp_path / "blueprints" / "automation" / "thekoma" / BLUEPRINT.name
     target.parent.mkdir(parents=True)
-    shutil.copy(source, target)
-    return f"thekoma/{source.name}"
+    shutil.copy(BLUEPRINT, target)
+    return f"thekoma/{BLUEPRINT.name}"
 
 
 async def run(
@@ -91,18 +105,25 @@ async def run(
     inputs: dict[str, Any] | None = None,
     as_text: bool = False,
     with_package: bool = True,
+    memory_max: int | None = None,
+    sensor_version: str | None = None,
+    raw_alerts: str | None = None,
 ) -> dict[str, list]:
-    if as_text:
-        aioclient_mock.get(ALERTS_URL, text=json.dumps(list(alerts)), status=alerts_status)
-        aioclient_mock.get(ADVISORIES_URL, text=json.dumps(list(advisories)), status=advisories_status)
-    else:
-        aioclient_mock.get(ALERTS_URL, json=list(alerts), status=alerts_status, headers=JSON_HEADERS)
-        aioclient_mock.get(ADVISORIES_URL, json=list(advisories), status=advisories_status, headers=JSON_HEADERS)
+    mock_sources(aioclient_mock, alerts, advisories, alerts_status, advisories_status, as_text, raw_alerts)
     hass.states.async_set(
         ENTITY,
         state,
         {"installed_version": installed, "latest_version": latest, "in_progress": False, "supported_features": features},
     )
+    inputs = {"custom_actions": [CUSTOM_ACTION], **(inputs or {})}
+    if sensor_version is not None:
+        hass.states.async_set(SENSOR, sensor_version)
+        inputs["version_entity"] = SENSOR
+    if memory_max is not None:
+        assert await async_setup_component(
+            hass, "input_text", {"input_text": {"sau_memory": {"max": memory_max, "initial": ""}}}
+        )
+        inputs["state_helper"] = MEMORY
     calls = {
         "install": async_mock_service(hass, "update", "install"),
         "notify": async_mock_service(hass, "persistent_notification", "create"),
@@ -119,14 +140,33 @@ async def run(
             "automation": {
                 "id": "sau",
                 "alias": "sau",
-                "use_blueprint": {"path": blueprint_path, "input": inputs or {}},
+                "use_blueprint": {"path": blueprint_path, "input": inputs},
             }
         },
     )
     await hass.async_block_till_done()
+    await trigger(hass)
+    return calls
+
+
+def mock_sources(
+    aioclient_mock, alerts=(), advisories=(), alerts_status=200, advisories_status=200, as_text=False, raw_alerts=None
+):
+    aioclient_mock.clear_requests()
+    if raw_alerts is not None:
+        aioclient_mock.get(ALERTS_URL, text=raw_alerts)
+        aioclient_mock.get(ADVISORIES_URL, json=list(advisories), status=advisories_status, headers=JSON_HEADERS)
+    elif as_text:
+        aioclient_mock.get(ALERTS_URL, text=json.dumps(list(alerts)), status=alerts_status)
+        aioclient_mock.get(ADVISORIES_URL, text=json.dumps(list(advisories)), status=advisories_status)
+    else:
+        aioclient_mock.get(ALERTS_URL, json=list(alerts), status=alerts_status, headers=JSON_HEADERS)
+        aioclient_mock.get(ADVISORIES_URL, json=list(advisories), status=advisories_status, headers=JSON_HEADERS)
+
+
+async def trigger(hass: HomeAssistant) -> None:
     await hass.services.async_call("automation", "trigger", {"entity_id": "automation.sau"}, blocking=True)
     await hass.async_block_till_done()
-    return calls
 
 
 def notifications(calls: dict[str, list], notification_id: str = "ha_security_auto_update") -> list[dict]:
@@ -148,8 +188,7 @@ async def test_json_served_as_text_is_parsed(hass, aioclient_mock, blueprint_pat
 
 
 async def test_invalid_json_counts_as_source_down(hass, aioclient_mock, blueprint_path):
-    aioclient_mock.get(ALERTS_URL, text="<html>maintenance</html>")
-    calls = await run(hass, aioclient_mock, blueprint_path, advisories=[])
+    calls = await run(hass, aioclient_mock, blueprint_path, raw_alerts="<html>maintenance</html>")
     assert calls["install"] == []
     assert len(notifications(calls, "ha_security_auto_update_error")) == 1
 
@@ -234,19 +273,123 @@ async def test_nothing_affected_dismisses(hass, aioclient_mock, blueprint_path):
     }
 
 
-async def test_notify_only_does_not_install(hass, aioclient_mock, blueprint_path):
-    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"notify_only": True})
+async def test_install_mode_runs_my_actions_before_installing(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT])
+    assert len(calls["custom"]) == 1 and len(calls["install"]) == 1
+    data = calls["custom"][0].data
+    assert data["stage"] == "install" and data["required"] == "2026.12.2" and data["hits"] == "orjson"
+    assert "orjson" in data["message"]
+
+
+async def test_notify_mode_does_not_install(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"fix_action": "notify"})
     assert calls["install"] == []
-    assert calls["custom"] == []
-    assert len(notifications(calls)) == 1
+    assert calls["custom"][0].data["stage"] == "available"
+    assert notifications(calls)[0]["title"] == MESSAGES["en"]["dryrun_title"]
 
 
-async def test_custom_actions_receive_message(hass, aioclient_mock, blueprint_path):
-    action = {"action": "test.notify", "data": {"title": "{{ notify_title }}", "message": "{{ notify_message }}"}}
-    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"notify_actions": [action]})
+async def test_notify_mode_fix_not_released(hass, aioclient_mock, blueprint_path):
+    alert = {**ORJSON_ALERT, "homeassistant": {"resolved_in_version": "2026.12.3"}}
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[alert], inputs={"fix_action": "notify"})
+    assert calls["install"] == []
+    assert calls["custom"][0].data["stage"] == "waiting"
+
+
+async def test_custom_mode_runs_my_actions_instead_of_installing(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"fix_action": "custom"})
+    assert calls["install"] == []
+    data = calls["custom"][0].data
+    assert data["stage"] == "custom" and data["installed"] == "2026.12.1" and data["required"] == "2026.12.2"
+    assert data["fix_available"] is True
+    assert notifications(calls)[0]["title"] == MESSAGES["en"]["affected_title"]
+
+
+async def test_container_with_version_sensor(hass, aioclient_mock, blueprint_path):
+    calls = await run(
+        hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], sensor_version="2026.12.1", inputs={"fix_action": "custom"}
+    )
+    assert calls["install"] == []
+    data = calls["custom"][0].data
+    assert data["stage"] == "custom" and data["installed"] == "2026.12.1" and data["required"] == "2026.12.2"
+    advisory_call = next(c for c in aioclient_mock.mock_calls if str(c[1]).startswith(ADVISORIES_URL))
+    assert "affects=homeassistant@2026.12.1" in str(advisory_call[1])
+
+
+async def test_version_sensor_cannot_install(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], sensor_version="2026.12.1")
+    assert calls["install"] == []
+    assert calls["custom"][0].data["stage"] == "affected"
+
+
+async def test_version_sensor_not_affected(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], sensor_version="2026.12.2")
+    assert calls["custom"] == [] and calls["install"] == []
+
+
+async def test_without_memory_my_actions_repeat_at_every_check(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"fix_action": "notify"})
+    await trigger(hass)
+    assert len(calls["custom"]) == 2
+
+
+async def test_memory_runs_my_actions_once_per_situation(hass, aioclient_mock, blueprint_path):
+    calls = await run(
+        hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"fix_action": "notify"}, memory_max=255
+    )
+    assert hass.states.get(MEMORY).state == "available|2026.12.2|1|orjson"
+    await trigger(hass)
+    await trigger(hass)
     assert len(calls["custom"]) == 1
-    assert "orjson" in calls["custom"][0].data["message"]
-    assert len(calls["install"]) == 1
+    assert len(notifications(calls)) == 3  # the notification inside HA is just replaced
+
+    # A new problem is a new situation.
+    mock_sources(aioclient_mock, alerts=[ORJSON_ALERT], advisories=[advisory()])
+    await trigger(hass)
+    assert len(calls["custom"]) == 2
+    assert calls["custom"][1].data["hits"] == "orjson,CVE-2026-99999"
+
+    # Problem gone: memory is cleared, so a recurrence is reported again.
+    mock_sources(aioclient_mock)
+    await trigger(hass)
+    assert hass.states.get(MEMORY).state == ""
+    assert len(calls["custom"]) == 2
+
+
+async def test_memory_waiting_then_install_are_two_situations(hass, aioclient_mock, blueprint_path):
+    calls = await run(
+        hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], state="off", latest="2026.12.1", memory_max=255
+    )
+    await trigger(hass)
+    assert [c.data["stage"] for c in calls["custom"]] == ["waiting"]
+    assert calls["install"] == []
+
+    hass.states.async_set(
+        ENTITY,
+        "on",
+        {"installed_version": "2026.12.1", "latest_version": "2026.12.2", "in_progress": False, "supported_features": 9},
+    )
+    await hass.async_block_till_done()
+    await trigger(hass)
+    assert [c.data["stage"] for c in calls["custom"]] == ["waiting", "install"]
+    assert len(calls["install"]) >= 1
+
+
+async def test_memory_install_retried_without_repeating_my_actions(hass, aioclient_mock, blueprint_path):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], memory_max=255)
+    await trigger(hass)  # the update did not happen (still 2026.12.1): try again
+    assert len(calls["install"]) == 2
+    assert len(calls["custom"]) == 1
+
+
+async def test_memory_fingerprint_fits_helper(hass, aioclient_mock, blueprint_path):
+    many = [advisory(cve_id=f"CVE-2026-{n:05d}") for n in range(30)]
+    calls = await run(
+        hass, aioclient_mock, blueprint_path, advisories=many, inputs={"fix_action": "notify"}, memory_max=40
+    )
+    value = hass.states.get(MEMORY).state
+    assert value.startswith("available|2026.12.2|30|") and len(value) <= 40
+    await trigger(hass)
+    assert len(calls["custom"]) == 1
 
 
 async def test_backup_disabled(hass, aioclient_mock, blueprint_path):
@@ -313,10 +456,67 @@ async def test_numeric_looking_versions_stay_versions(hass, aioclient_mock, blue
     assert "2026.10" in notifications(calls)[0]["message"]
 
 
-@pytest.mark.parametrize("blueprint_path", BLUEPRINTS, ids=[p.stem.rsplit("_", 1)[-1] for p in BLUEPRINTS], indirect=True)
-async def test_every_language_installs_on_orjson(hass, aioclient_mock, blueprint_path):
-    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT])
+class _BlueprintLoader(yaml.SafeLoader):
+    """SafeLoader that accepts Home Assistant's !input tag."""
+
+
+_BlueprintLoader.add_constructor("!input", lambda loader, node: loader.construct_scalar(node))
+DOC = yaml.load(BLUEPRINT.read_text(encoding="utf-8"), Loader=_BlueprintLoader)
+MESSAGES: dict[str, dict[str, str]] = DOC["variables"]["messages"]
+LANGUAGES = [o["value"] for o in DOC["blueprint"]["input"]["language"]["selector"]["select"]["options"]]
+PLACEHOLDERS = ("{installed}", "{latest}", "{required}", "{reasons}", "{sources}")
+
+
+def test_language_options_match_messages():
+    assert LANGUAGES[0] == "en"
+    assert sorted(LANGUAGES) == sorted(MESSAGES)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_translation_has_same_keys_and_placeholders(language):
+    reference = MESSAGES["en"]
+    assert MESSAGES[language].keys() == reference.keys()
+    for key, text in reference.items():
+        translated = MESSAGES[language][key]
+        assert translated.strip(), key
+        assert [p for p in PLACEHOLDERS if p in translated] == [p for p in PLACEHOLDERS if p in text], key
+        assert "{{" not in translated and "{%" not in translated, key
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+async def test_every_language_installs_on_orjson(hass, aioclient_mock, blueprint_path, language):
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[ORJSON_ALERT], inputs={"language": language})
     assert len(calls["install"]) == 1
-    message = notifications(calls)[0]["message"]
-    assert "2026.12.1" in message and "2026.12.2" in message and "orjson" in message
-    assert "{" not in message
+    note = notifications(calls)[0]
+    assert note["title"] == MESSAGES[language]["install_title"]
+    assert "2026.12.1" in note["message"] and "2026.12.2" in note["message"] and "orjson" in note["message"]
+    assert "{" not in note["message"]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+async def test_every_language_waiting_and_error_messages(hass, aioclient_mock, blueprint_path, language):
+    alert = {**ORJSON_ALERT, "homeassistant": {"resolved_in_version": "2026.12.3"}}
+    calls = await run(hass, aioclient_mock, blueprint_path, alerts=[alert], advisories_status=500, inputs={"language": language})
+    assert calls["install"] == []
+    assert notifications(calls)[0]["title"] == MESSAGES[language]["waiting_title"]
+    assert notifications(calls, "ha_security_auto_update_error")[0]["title"] == MESSAGES[language]["error_title"]
+    for note in calls["notify"]:
+        assert "{" not in note.data["message"]
+
+
+async def test_readme_container_example(hass, aioclient_mock, blueprint_path):
+    """The README's "My actions" example calls the external updater on a Container install."""
+    updater = async_mock_service(hass, "test", "updater")
+    example = {
+        "if": "{{ stage == 'custom' and required.v != '' }}",
+        "then": [{"action": "test.updater", "data": {"version": "{{ required.v }}"}}],
+    }
+    await run(
+        hass,
+        aioclient_mock,
+        blueprint_path,
+        alerts=[ORJSON_ALERT],
+        sensor_version="2026.12.1",
+        inputs={"fix_action": "custom", "custom_actions": [example]},
+    )
+    assert [c.data for c in updater] == [{"version": "2026.12.2"}]

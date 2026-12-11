@@ -1,0 +1,951 @@
+blueprint:
+  name: "Security auto-update for Home Assistant Core"
+  description: "Acts on a Home Assistant Core update **only when a security fix requires it**. Ordinary releases are never installed.\n\nIt acts when at least one of these rules is true:\n\n1. **Home Assistant alert**: the official alerts feed (alerts.home-assistant.io) has an alert for Home Assistant Core itself, and its fixed version is newer than yours.\n2. **CVE**: GitHub has a reviewed security advisory with a CVE ID and a severity of High or Critical that affects your installed version.\n\nThe rules use only structured data (package, version ranges, CVE ID, severity), never keywords. If a source cannot be read, nothing happens on its account and you get a notification.\n\n**What it does** (option \"When a fix is needed\"):\n- *Install the update* (Home Assistant OS and Supervised): installs as soon as the available update contains the fix, otherwise waits.\n- *Notify only*: installs nothing and notifies.\n- *Run my actions only*: installs nothing and runs \"My actions\", for example a script that updates a Docker container. Works on Container and Core installations with the Version integration's sensor as version source.\n\n\"My actions\" run in every mode, once for each new situation if you add a memory helper (input_text).\n\nNotifications are available in 23 languages: pick one in **Notification language**.\n\n**Requires** the companion package with two `rest_command` entries. Instructions: https://github.com/thekoma/ha-security-auto-update"
+  domain: automation
+  author: thekoma
+  homeassistant:
+    min_version: "2024.10.0"
+  source_url: https://github.com/thekoma/ha-security-auto-update/blob/main/blueprints/automation/security_auto_update.yaml
+  input:
+    language:
+      name: Notification language
+      description: Language of the notifications created by this automation.
+      default: en
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - value: en
+              label: "English"
+            - value: cs
+              label: "Čeština"
+            - value: da
+              label: "Dansk"
+            - value: de
+              label: "Deutsch"
+            - value: el
+              label: "Ελληνικά"
+            - value: es
+              label: "Español"
+            - value: fi
+              label: "Suomi"
+            - value: fr
+              label: "Français"
+            - value: hu
+              label: "Magyar"
+            - value: it
+              label: "Italiano"
+            - value: ja
+              label: "日本語"
+            - value: ko
+              label: "한국어"
+            - value: nb
+              label: "Norsk bokmål"
+            - value: nl
+              label: "Nederlands"
+            - value: pl
+              label: "Polski"
+            - value: pt
+              label: "Português"
+            - value: ro
+              label: "Română"
+            - value: ru
+              label: "Русский"
+            - value: sv
+              label: "Svenska"
+            - value: tr
+              label: "Türkçe"
+            - value: uk
+              label: "Українська"
+            - value: zh-Hans
+              label: "简体中文"
+            - value: zh-Hant
+              label: "繁體中文"
+    version_entity:
+      name: Version source
+      description: >-
+        Where the installed version is read. On Home Assistant OS and Supervised, keep the update entity of
+        Home Assistant Core. On Container or Core installations, pick the "Current version" sensor of the
+        Version integration (source "Local installation"): "Install the update" is then not possible, so
+        choose "Notify only" or "Run my actions only".
+      default: update.home_assistant_core_update
+      selector:
+        entity:
+          filter:
+            - domain: update
+            - domain: sensor
+    use_alerts:
+      name: "Rule 1: Home Assistant alerts"
+      description: Act when the official alerts feed reports a problem in Home Assistant Core that is fixed in a newer version.
+      default: true
+      selector:
+        boolean: {}
+    use_advisories:
+      name: "Rule 2: CVE security advisories"
+      description: Act when a GitHub-reviewed advisory with a CVE ID affects the installed version.
+      default: true
+      selector:
+        boolean: {}
+    min_severity:
+      name: Minimum CVE severity
+      description: Advisories below this severity are ignored.
+      default: high
+      selector:
+        select:
+          mode: list
+          options:
+            - value: high
+              label: High and Critical
+            - value: critical
+              label: Critical only
+    fix_action:
+      name: When a fix is needed
+      description: >-
+        "Install the update" installs the Home Assistant Core update as soon as it contains the fix.
+        "Notify only" installs nothing and only notifies. "Run my actions only" installs nothing and runs
+        "My actions", for example a script that updates a Docker container.
+      default: install
+      selector:
+        select:
+          mode: list
+          options:
+            - value: install
+              label: Install the update
+            - value: notify
+              label: Notify only
+            - value: custom
+              label: Run my actions only
+    backup:
+      name: Back up before updating
+      description: Create a backup before installing, when the update entity supports it.
+      default: true
+      selector:
+        boolean: {}
+    custom_actions:
+      name: My actions
+      description: >-
+        Optional actions that run once for each new situation, in every mode: before installing, while
+        waiting for a fix, when only notifying, or instead of installing. Available variables: stage
+        (install, waiting, available, affected, custom), installed, latest, required, fix_available, hits,
+        reasons, notify_title, notify_message. Example: a phone notification, a rest_command to a webhook,
+        a shell_command, or a script.
+      default: []
+      selector:
+        action: {}
+    state_helper:
+      name: Memory helper (optional)
+      description: >-
+        An input_text helper, with maximum length 255. The automation stores a fingerprint of the current
+        situation there, so that "My actions" run once for each new situation. Without it, "My actions" run
+        at every check (every 30 minutes) for as long as the problem lasts.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_text
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/30"
+    id: schedule
+  - trigger: homeassistant
+    event: start
+    id: start
+  - trigger: event
+    event_type: repairs_issue_registry_updated
+    event_data:
+      domain: homeassistant_alerts
+    id: repairs
+  - trigger: state
+    entity_id: !input version_entity
+    attribute: latest_version
+    id: version_entity
+
+variables:
+  version_entity: !input version_entity
+  use_alerts: !input use_alerts
+  use_advisories: !input use_advisories
+  min_severity: !input min_severity
+  fix_action: !input fix_action
+  do_backup: !input backup
+  state_helper: !input state_helper
+  memory: "{{ state_helper if state_helper is string and state_helper.startswith('input_text.') else '' }}"
+  notification_id: ha_security_auto_update
+  language: !input language
+  messages:
+    en:
+      install_title: "Installing a Home Assistant security update"
+      install_body: |-
+        Home Assistant Core {installed} is affected by a security problem. Installing {latest} now (fixed in {required}). Home Assistant will restart.
+
+        {reasons}
+      dryrun_title: "Home Assistant security update available"
+      dryrun_body: |-
+        Home Assistant Core {installed} is affected by a security problem. Update {latest} contains the fix (fixed in {required}). Notify-only mode is on, so nothing was installed.
+
+        {reasons}
+      waiting_title: "Home Assistant security fix not available yet"
+      waiting_body: |-
+        Home Assistant Core {installed} is affected by a security problem, but the fix ({required}) is not available as an update yet (latest: {latest}). It will be installed as soon as it is.
+
+        {reasons}
+      error_title: "Security auto-update could not check for problems"
+      error_body: "Could not read: {sources}. Nothing was installed. Check that the package ha_security_auto_update.yaml is installed and that Home Assistant can reach the internet."
+      no_fix: "no fix yet"
+      affected_title: "Home Assistant security problem"
+      affected_body: |-
+        Home Assistant Core {installed} is affected by a security problem, fixed in {required}. This automation did not install anything.
+
+        {reasons}
+    cs:
+      install_title: "Instaluje se bezpečnostní aktualizace Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} má bezpečnostní problém. Nyní se instaluje {latest} (opraveno ve {required}). Home Assistant se restartuje.
+
+        {reasons}
+      dryrun_title: "Je dostupná bezpečnostní aktualizace Home Assistant"
+      dryrun_body: |-
+        Home Assistant Core {installed} má bezpečnostní problém. Aktualizace {latest} obsahuje opravu (opraveno ve {required}). Je zapnutý režim Pouze oznámit, proto se nic nenainstalovalo.
+
+        {reasons}
+      waiting_title: "Bezpečnostní oprava Home Assistant zatím není dostupná"
+      waiting_body: |-
+        Home Assistant Core {installed} má bezpečnostní problém, ale oprava ({required}) zatím není dostupná jako aktualizace (nejnovější verze: {latest}). Nainstaluje se, jakmile bude k dispozici.
+
+        {reasons}
+      error_title: "Automatické bezpečnostní aktualizace nemohly provést kontrolu"
+      error_body: "Nelze přečíst: {sources}. Nic se nenainstalovalo. Ověřte, že je nainstalován balíček ha_security_auto_update.yaml a že Home Assistant má přístup k internetu."
+      no_fix: "zatím bez opravy"
+      affected_title: "Bezpečnostní problém v Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} má bezpečnostní problém, opravený ve {required}. Tato automatizace nic nenainstalovala.
+
+        {reasons}
+    da:
+      install_title: "Installerer en sikkerhedsopdatering til Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} er ramt af et sikkerhedsproblem. Installerer {latest} nu (rettet i {required}). Home Assistant genstarter.
+
+        {reasons}
+      dryrun_title: "Sikkerhedsopdatering til Home Assistant tilgængelig"
+      dryrun_body: |-
+        Home Assistant Core {installed} er ramt af et sikkerhedsproblem. Opdatering {latest} indeholder rettelsen (rettet i {required}). Tilstanden Kun notifikation er slået til, så intet blev installeret.
+
+        {reasons}
+      waiting_title: "Sikkerhedsrettelse til Home Assistant er ikke tilgængelig endnu"
+      waiting_body: |-
+        Home Assistant Core {installed} er ramt af et sikkerhedsproblem, men rettelsen ({required}) er endnu ikke tilgængelig som opdatering (nyeste version: {latest}). Den installeres, så snart den er.
+
+        {reasons}
+      error_title: "Automatiske sikkerhedsopdateringer kunne ikke kontrollere"
+      error_body: "Kunne ikke læse: {sources}. Intet blev installeret. Kontrollér, at pakken ha_security_auto_update.yaml er installeret, og at Home Assistant kan nå internettet."
+      no_fix: "ingen rettelse endnu"
+      affected_title: "Sikkerhedsproblem i Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} er ramt af et sikkerhedsproblem, rettet i {required}. Denne automatisering har ikke installeret noget.
+
+        {reasons}
+    de:
+      install_title: "Sicherheitsupdate für Home Assistant wird installiert"
+      install_body: |-
+        Home Assistant Core {installed} ist von einem Sicherheitsproblem betroffen. {latest} wird jetzt installiert (behoben in {required}). Home Assistant wird neu gestartet.
+
+        {reasons}
+      dryrun_title: "Sicherheitsupdate für Home Assistant verfügbar"
+      dryrun_body: |-
+        Home Assistant Core {installed} ist von einem Sicherheitsproblem betroffen. Das Update {latest} enthält die Korrektur (behoben in {required}). Der Modus „Nur benachrichtigen“ ist aktiv, daher wurde nichts installiert.
+
+        {reasons}
+      waiting_title: "Sicherheitskorrektur für Home Assistant noch nicht verfügbar"
+      waiting_body: |-
+        Home Assistant Core {installed} ist von einem Sicherheitsproblem betroffen, aber die Korrektur ({required}) ist noch nicht als Update verfügbar (neueste Version: {latest}). Sie wird installiert, sobald sie verfügbar ist.
+
+        {reasons}
+      error_title: "Automatische Sicherheitsupdates konnten nicht prüfen"
+      error_body: "Nicht lesbar: {sources}. Es wurde nichts installiert. Prüfe, ob das Package ha_security_auto_update.yaml installiert ist und Home Assistant das Internet erreicht."
+      no_fix: "noch keine Korrektur"
+      affected_title: "Sicherheitsproblem in Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} ist von einem Sicherheitsproblem betroffen, behoben in {required}. Diese Automation hat nichts installiert.
+
+        {reasons}
+    el:
+      install_title: "Εγκατάσταση ενημέρωσης ασφαλείας του Home Assistant"
+      install_body: |-
+        Το Home Assistant Core {installed} επηρεάζεται από πρόβλημα ασφαλείας. Εγκαθίσταται τώρα η {latest} (διορθώθηκε στην {required}). Το Home Assistant θα επανεκκινήσει.
+
+        {reasons}
+      dryrun_title: "Διαθέσιμη ενημέρωση ασφαλείας του Home Assistant"
+      dryrun_body: |-
+        Το Home Assistant Core {installed} επηρεάζεται από πρόβλημα ασφαλείας. Η ενημέρωση {latest} περιέχει τη διόρθωση (διορθώθηκε στην {required}). Η λειτουργία Μόνο ειδοποίηση είναι ενεργή, οπότε δεν εγκαταστάθηκε τίποτα.
+
+        {reasons}
+      waiting_title: "Η διόρθωση ασφαλείας του Home Assistant δεν είναι ακόμη διαθέσιμη"
+      waiting_body: |-
+        Το Home Assistant Core {installed} επηρεάζεται από πρόβλημα ασφαλείας, αλλά η διόρθωση ({required}) δεν είναι ακόμη διαθέσιμη ως ενημέρωση (τελευταία έκδοση: {latest}). Θα εγκατασταθεί μόλις γίνει διαθέσιμη.
+
+        {reasons}
+      error_title: "Οι αυτόματες ενημερώσεις ασφαλείας δεν μπόρεσαν να κάνουν έλεγχο"
+      error_body: "Δεν ήταν δυνατή η ανάγνωση: {sources}. Δεν εγκαταστάθηκε τίποτα. Ελέγξτε ότι το package ha_security_auto_update.yaml είναι εγκατεστημένο και ότι το Home Assistant έχει πρόσβαση στο διαδίκτυο."
+      no_fix: "δεν υπάρχει ακόμη διόρθωση"
+      affected_title: "Πρόβλημα ασφαλείας στο Home Assistant"
+      affected_body: |-
+        Το Home Assistant Core {installed} επηρεάζεται από πρόβλημα ασφαλείας, που διορθώθηκε στην {required}. Αυτός ο αυτοματισμός δεν εγκατέστησε τίποτα.
+
+        {reasons}
+    es:
+      install_title: "Instalando una actualización de seguridad de Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} está afectado por un problema de seguridad. Instalando ahora {latest} (corregido en {required}). Home Assistant se reiniciará.
+
+        {reasons}
+      dryrun_title: "Actualización de seguridad de Home Assistant disponible"
+      dryrun_body: |-
+        Home Assistant Core {installed} está afectado por un problema de seguridad. La actualización {latest} contiene la corrección (corregido en {required}). El modo solo notificar está activado, así que no se ha instalado nada.
+
+        {reasons}
+      waiting_title: "Corrección de seguridad de Home Assistant aún no disponible"
+      waiting_body: |-
+        Home Assistant Core {installed} está afectado por un problema de seguridad, pero la corrección ({required}) aún no está disponible como actualización (última versión: {latest}). Se instalará en cuanto lo esté.
+
+        {reasons}
+      error_title: "La actualización automática de seguridad no pudo comprobar"
+      error_body: "No se pudo leer: {sources}. No se ha instalado nada. Comprueba que el package ha_security_auto_update.yaml está instalado y que Home Assistant tiene acceso a internet."
+      no_fix: "aún sin corrección"
+      affected_title: "Problema de seguridad en Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} está afectado por un problema de seguridad, corregido en {required}. Esta automatización no ha instalado nada.
+
+        {reasons}
+    fi:
+      install_title: "Home Assistantin tietoturvapäivitystä asennetaan"
+      install_body: |-
+        Home Assistant Core {installed} on altis tietoturvaongelmalle. Asennetaan nyt {latest} (korjattu versiossa {required}). Home Assistant käynnistyy uudelleen.
+
+        {reasons}
+      dryrun_title: "Home Assistantin tietoturvapäivitys saatavilla"
+      dryrun_body: |-
+        Home Assistant Core {installed} on altis tietoturvaongelmalle. Päivitys {latest} sisältää korjauksen (korjattu versiossa {required}). Vain ilmoitus -tila on päällä, joten mitään ei asennettu.
+
+        {reasons}
+      waiting_title: "Home Assistantin tietoturvakorjaus ei ole vielä saatavilla"
+      waiting_body: |-
+        Home Assistant Core {installed} on altis tietoturvaongelmalle, mutta korjaus ({required}) ei ole vielä saatavilla päivityksenä (uusin versio: {latest}). Se asennetaan heti, kun se on saatavilla.
+
+        {reasons}
+      error_title: "Automaattiset tietoturvapäivitykset eivät voineet tarkistaa"
+      error_body: "Ei voitu lukea: {sources}. Mitään ei asennettu. Tarkista, että paketti ha_security_auto_update.yaml on asennettu ja että Home Assistant pääsee internetiin."
+      no_fix: "ei vielä korjausta"
+      affected_title: "Tietoturvaongelma Home Assistantissa"
+      affected_body: |-
+        Home Assistant Core {installed} on altis tietoturvaongelmalle, joka on korjattu versiossa {required}. Tämä automaatio ei asentanut mitään.
+
+        {reasons}
+    fr:
+      install_title: "Installation d'une mise à jour de sécurité de Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} est touché par un problème de sécurité. Installation de {latest} en cours (corrigé dans {required}). Home Assistant va redémarrer.
+
+        {reasons}
+      dryrun_title: "Mise à jour de sécurité de Home Assistant disponible"
+      dryrun_body: |-
+        Home Assistant Core {installed} est touché par un problème de sécurité. La mise à jour {latest} contient le correctif (corrigé dans {required}). Le mode « notifier uniquement » est actif, rien n'a donc été installé.
+
+        {reasons}
+      waiting_title: "Correctif de sécurité de Home Assistant pas encore disponible"
+      waiting_body: |-
+        Home Assistant Core {installed} est touché par un problème de sécurité, mais le correctif ({required}) n'est pas encore disponible en mise à jour (dernière version : {latest}). Il sera installé dès qu'il le sera.
+
+        {reasons}
+      error_title: "La mise à jour de sécurité automatique n'a pas pu vérifier"
+      error_body: "Lecture impossible : {sources}. Rien n'a été installé. Vérifiez que le package ha_security_auto_update.yaml est installé et que Home Assistant peut accéder à Internet."
+      no_fix: "pas encore de correctif"
+      affected_title: "Problème de sécurité dans Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} est touché par un problème de sécurité, corrigé dans {required}. Cette automatisation n'a rien installé.
+
+        {reasons}
+    hu:
+      install_title: "Home Assistant biztonsági frissítés telepítése"
+      install_body: |-
+        A Home Assistant Core {installed} biztonsági hibát tartalmaz. Most települ a(z) {latest} (javítva: {required}). A Home Assistant újraindul.
+
+        {reasons}
+      dryrun_title: "Elérhető egy Home Assistant biztonsági frissítés"
+      dryrun_body: |-
+        A Home Assistant Core {installed} biztonsági hibát tartalmaz. A(z) {latest} frissítés tartalmazza a javítást (javítva: {required}). A Csak értesítés mód be van kapcsolva, ezért semmi nem települt.
+
+        {reasons}
+      waiting_title: "A Home Assistant biztonsági javítása még nem érhető el"
+      waiting_body: |-
+        A Home Assistant Core {installed} biztonsági hibát tartalmaz, de a javítás ({required}) még nem érhető el frissítésként (legújabb verzió: {latest}). Amint elérhető lesz, települ.
+
+        {reasons}
+      error_title: "Az automatikus biztonsági frissítés nem tudta elvégezni az ellenőrzést"
+      error_body: "Nem olvasható: {sources}. Semmi nem települt. Ellenőrizd, hogy a ha_security_auto_update.yaml package telepítve van-e, és hogy a Home Assistant eléri-e az internetet."
+      no_fix: "még nincs javítás"
+      affected_title: "Biztonsági probléma a Home Assistantban"
+      affected_body: |-
+        A Home Assistant Core {installed} biztonsági hibát tartalmaz, amely a(z) {required} verzióban javítva van. Ez az automatizálás semmit nem telepített.
+
+        {reasons}
+    it:
+      install_title: "Installazione di un aggiornamento di sicurezza di Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} è affetto da un problema di sicurezza. Installo ora la {latest} (corretto nella {required}). Home Assistant verrà riavviato.
+
+        {reasons}
+      dryrun_title: "Aggiornamento di sicurezza di Home Assistant disponibile"
+      dryrun_body: |-
+        Home Assistant Core {installed} è affetto da un problema di sicurezza. L'aggiornamento {latest} contiene la correzione (corretto nella {required}). La modalità solo notifica è attiva, quindi non è stato installato nulla.
+
+        {reasons}
+      waiting_title: "Correzione di sicurezza di Home Assistant non ancora disponibile"
+      waiting_body: |-
+        Home Assistant Core {installed} è affetto da un problema di sicurezza, ma la correzione ({required}) non è ancora disponibile come aggiornamento (ultima versione: {latest}). Verrà installata appena sarà disponibile.
+
+        {reasons}
+      error_title: "L'aggiornamento automatico di sicurezza non è riuscito a fare il controllo"
+      error_body: "Impossibile leggere: {sources}. Non è stato installato nulla. Verifica che il package ha_security_auto_update.yaml sia installato e che Home Assistant possa raggiungere internet."
+      no_fix: "correzione non ancora disponibile"
+      affected_title: "Problema di sicurezza in Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} è affetto da un problema di sicurezza, corretto nella {required}. Questa automazione non ha installato nulla.
+
+        {reasons}
+    ja:
+      install_title: "Home Assistant のセキュリティアップデートをインストールしています"
+      install_body: |-
+        Home Assistant Core {installed} はセキュリティ上の問題の影響を受けています。{latest} を今すぐインストールします（{required} で修正済み）。Home Assistant は再起動します。
+
+        {reasons}
+      dryrun_title: "Home Assistant のセキュリティアップデートがあります"
+      dryrun_body: |-
+        Home Assistant Core {installed} はセキュリティ上の問題の影響を受けています。アップデート {latest} に修正が含まれています（{required} で修正済み）。通知のみモードが有効なため、何もインストールしていません。
+
+        {reasons}
+      waiting_title: "Home Assistant のセキュリティ修正はまだ利用できません"
+      waiting_body: |-
+        Home Assistant Core {installed} はセキュリティ上の問題の影響を受けていますが、修正 ({required}) はまだアップデートとして提供されていません（最新バージョン: {latest}）。提供され次第インストールします。
+
+        {reasons}
+      error_title: "セキュリティ自動アップデートはチェックできませんでした"
+      error_body: "読み取れませんでした: {sources}。何もインストールしていません。package ha_security_auto_update.yaml がインストールされていること、Home Assistant がインターネットに接続できることを確認してください。"
+      no_fix: "修正はまだありません"
+      affected_title: "Home Assistant のセキュリティ問題"
+      affected_body: |-
+        Home Assistant Core {installed} はセキュリティ上の問題の影響を受けています（{required} で修正済み）。この自動化は何もインストールしていません。
+
+        {reasons}
+    ko:
+      install_title: "Home Assistant 보안 업데이트를 설치하는 중"
+      install_body: |-
+        Home Assistant Core {installed}에 보안 문제가 있습니다. 지금 {latest}을(를) 설치합니다({required}에서 수정됨). Home Assistant가 다시 시작됩니다.
+
+        {reasons}
+      dryrun_title: "Home Assistant 보안 업데이트 사용 가능"
+      dryrun_body: |-
+        Home Assistant Core {installed}에 보안 문제가 있습니다. 업데이트 {latest}에 수정이 포함되어 있습니다({required}에서 수정됨). 알림만 모드가 켜져 있어 아무것도 설치하지 않았습니다.
+
+        {reasons}
+      waiting_title: "Home Assistant 보안 수정을 아직 사용할 수 없음"
+      waiting_body: |-
+        Home Assistant Core {installed}에 보안 문제가 있지만, 수정({required})이 아직 업데이트로 제공되지 않습니다(최신 버전: {latest}). 제공되는 즉시 설치합니다.
+
+        {reasons}
+      error_title: "자동 보안 업데이트가 확인하지 못했습니다"
+      error_body: "읽을 수 없음: {sources}. 아무것도 설치하지 않았습니다. package ha_security_auto_update.yaml이 설치되어 있는지, Home Assistant가 인터넷에 연결되는지 확인하세요."
+      no_fix: "아직 수정 없음"
+      affected_title: "Home Assistant 보안 문제"
+      affected_body: |-
+        Home Assistant Core {installed}에 보안 문제가 있습니다({required}에서 수정됨). 이 자동화는 아무것도 설치하지 않았습니다.
+
+        {reasons}
+    nb:
+      install_title: "Installerer en sikkerhetsoppdatering for Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} er rammet av et sikkerhetsproblem. Installerer {latest} nå (rettet i {required}). Home Assistant starter på nytt.
+
+        {reasons}
+      dryrun_title: "Sikkerhetsoppdatering for Home Assistant tilgjengelig"
+      dryrun_body: |-
+        Home Assistant Core {installed} er rammet av et sikkerhetsproblem. Oppdatering {latest} inneholder rettelsen (rettet i {required}). Modusen Bare varsle er på, så ingenting ble installert.
+
+        {reasons}
+      waiting_title: "Sikkerhetsrettelse for Home Assistant er ikke tilgjengelig ennå"
+      waiting_body: |-
+        Home Assistant Core {installed} er rammet av et sikkerhetsproblem, men rettelsen ({required}) er ikke tilgjengelig som oppdatering ennå (nyeste versjon: {latest}). Den installeres så snart den er det.
+
+        {reasons}
+      error_title: "Automatiske sikkerhetsoppdateringer kunne ikke sjekke"
+      error_body: "Kunne ikke lese: {sources}. Ingenting ble installert. Sjekk at pakken ha_security_auto_update.yaml er installert og at Home Assistant når internett."
+      no_fix: "ingen rettelse ennå"
+      affected_title: "Sikkerhetsproblem i Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} er rammet av et sikkerhetsproblem, rettet i {required}. Denne automasjonen har ikke installert noe.
+
+        {reasons}
+    nl:
+      install_title: "Beveiligingsupdate voor Home Assistant wordt geïnstalleerd"
+      install_body: |-
+        Home Assistant Core {installed} heeft een beveiligingsprobleem. {latest} wordt nu geïnstalleerd (opgelost in {required}). Home Assistant wordt opnieuw gestart.
+
+        {reasons}
+      dryrun_title: "Beveiligingsupdate voor Home Assistant beschikbaar"
+      dryrun_body: |-
+        Home Assistant Core {installed} heeft een beveiligingsprobleem. Update {latest} bevat de oplossing (opgelost in {required}). De modus Alleen melden staat aan, dus er is niets geïnstalleerd.
+
+        {reasons}
+      waiting_title: "Beveiligingsoplossing voor Home Assistant nog niet beschikbaar"
+      waiting_body: |-
+        Home Assistant Core {installed} heeft een beveiligingsprobleem, maar de oplossing ({required}) is nog niet als update beschikbaar (nieuwste versie: {latest}). Ze wordt geïnstalleerd zodra ze beschikbaar is.
+
+        {reasons}
+      error_title: "Automatische beveiligingsupdates konden niet controleren"
+      error_body: "Kon niet lezen: {sources}. Er is niets geïnstalleerd. Controleer of het package ha_security_auto_update.yaml is geïnstalleerd en of Home Assistant het internet kan bereiken."
+      no_fix: "nog geen oplossing"
+      affected_title: "Beveiligingsprobleem in Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} heeft een beveiligingsprobleem, opgelost in {required}. Deze automatisering heeft niets geïnstalleerd.
+
+        {reasons}
+    pl:
+      install_title: "Instalowanie aktualizacji bezpieczeństwa Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} ma problem z bezpieczeństwem. Instaluję teraz wersję {latest} (poprawka w {required}). Home Assistant zostanie uruchomiony ponownie.
+
+        {reasons}
+      dryrun_title: "Dostępna aktualizacja bezpieczeństwa Home Assistant"
+      dryrun_body: |-
+        Home Assistant Core {installed} ma problem z bezpieczeństwem. Aktualizacja {latest} zawiera poprawkę (poprawka w {required}). Włączony jest tryb tylko powiadamiania, więc nic nie zostało zainstalowane.
+
+        {reasons}
+      waiting_title: "Poprawka bezpieczeństwa Home Assistant nie jest jeszcze dostępna"
+      waiting_body: |-
+        Home Assistant Core {installed} ma problem z bezpieczeństwem, ale poprawka ({required}) nie jest jeszcze dostępna jako aktualizacja (najnowsza wersja: {latest}). Zostanie zainstalowana, gdy tylko będzie dostępna.
+
+        {reasons}
+      error_title: "Automatyczne aktualizacje bezpieczeństwa nie mogły wykonać sprawdzenia"
+      error_body: "Nie udało się odczytać: {sources}. Nic nie zostało zainstalowane. Sprawdź, czy pakiet ha_security_auto_update.yaml jest zainstalowany i czy Home Assistant ma dostęp do internetu."
+      no_fix: "brak poprawki"
+      affected_title: "Problem z bezpieczeństwem w Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} ma problem z bezpieczeństwem, poprawiony w {required}. Ta automatyzacja niczego nie zainstalowała.
+
+        {reasons}
+    pt:
+      install_title: "A instalar uma atualização de segurança do Home Assistant"
+      install_body: |-
+        O Home Assistant Core {installed} é afetado por um problema de segurança. A instalar agora a {latest} (corrigido na {required}). O Home Assistant vai reiniciar.
+
+        {reasons}
+      dryrun_title: "Atualização de segurança do Home Assistant disponível"
+      dryrun_body: |-
+        O Home Assistant Core {installed} é afetado por um problema de segurança. A atualização {latest} contém a correção (corrigido na {required}). O modo apenas notificar está ativo, por isso nada foi instalado.
+
+        {reasons}
+      waiting_title: "Correção de segurança do Home Assistant ainda não disponível"
+      waiting_body: |-
+        O Home Assistant Core {installed} é afetado por um problema de segurança, mas a correção ({required}) ainda não está disponível como atualização (versão mais recente: {latest}). Será instalada assim que estiver.
+
+        {reasons}
+      error_title: "A atualização automática de segurança não conseguiu verificar"
+      error_body: "Não foi possível ler: {sources}. Nada foi instalado. Verifique se o package ha_security_auto_update.yaml está instalado e se o Home Assistant tem acesso à internet."
+      no_fix: "ainda sem correção"
+      affected_title: "Problema de segurança no Home Assistant"
+      affected_body: |-
+        O Home Assistant Core {installed} é afetado por um problema de segurança, corrigido na {required}. Esta automatização não instalou nada.
+
+        {reasons}
+    ro:
+      install_title: "Se instalează o actualizare de securitate Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} este afectat de o problemă de securitate. Se instalează acum {latest} (corectat în {required}). Home Assistant va reporni.
+
+        {reasons}
+      dryrun_title: "Actualizare de securitate Home Assistant disponibilă"
+      dryrun_body: |-
+        Home Assistant Core {installed} este afectat de o problemă de securitate. Actualizarea {latest} conține corecția (corectat în {required}). Modul Doar notificare este activ, deci nu s-a instalat nimic.
+
+        {reasons}
+      waiting_title: "Corecția de securitate Home Assistant nu este încă disponibilă"
+      waiting_body: |-
+        Home Assistant Core {installed} este afectat de o problemă de securitate, dar corecția ({required}) nu este încă disponibilă ca actualizare (cea mai nouă versiune: {latest}). Va fi instalată imediat ce va fi disponibilă.
+
+        {reasons}
+      error_title: "Actualizarea automată de securitate nu a putut verifica"
+      error_body: "Nu s-a putut citi: {sources}. Nu s-a instalat nimic. Verifică dacă pachetul ha_security_auto_update.yaml este instalat și dacă Home Assistant are acces la internet."
+      no_fix: "încă fără corecție"
+      affected_title: "Problemă de securitate în Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} este afectat de o problemă de securitate, corectată în {required}. Această automatizare nu a instalat nimic.
+
+        {reasons}
+    ru:
+      install_title: "Устанавливается обновление безопасности Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} затронут проблемой безопасности. Сейчас устанавливается {latest} (исправлено в {required}). Home Assistant будет перезапущен.
+
+        {reasons}
+      dryrun_title: "Доступно обновление безопасности Home Assistant"
+      dryrun_body: |-
+        Home Assistant Core {installed} затронут проблемой безопасности. Обновление {latest} содержит исправление (исправлено в {required}). Включён режим «Только уведомлять», поэтому ничего не установлено.
+
+        {reasons}
+      waiting_title: "Исправление безопасности Home Assistant пока недоступно"
+      waiting_body: |-
+        Home Assistant Core {installed} затронут проблемой безопасности, но исправление ({required}) пока недоступно в виде обновления (последняя версия: {latest}). Оно будет установлено, как только станет доступно.
+
+        {reasons}
+      error_title: "Автоматическое обновление безопасности не смогло выполнить проверку"
+      error_body: "Не удалось прочитать: {sources}. Ничего не установлено. Убедитесь, что package ha_security_auto_update.yaml установлен и у Home Assistant есть доступ в интернет."
+      no_fix: "исправления пока нет"
+      affected_title: "Проблема безопасности в Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} затронут проблемой безопасности, исправленной в {required}. Эта автоматизация ничего не установила.
+
+        {reasons}
+    sv:
+      install_title: "Installerar en säkerhetsuppdatering för Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} påverkas av ett säkerhetsproblem. Installerar {latest} nu (rättat i {required}). Home Assistant startas om.
+
+        {reasons}
+      dryrun_title: "Säkerhetsuppdatering för Home Assistant tillgänglig"
+      dryrun_body: |-
+        Home Assistant Core {installed} påverkas av ett säkerhetsproblem. Uppdatering {latest} innehåller rättningen (rättat i {required}). Läget Endast avisering är på, så ingenting installerades.
+
+        {reasons}
+      waiting_title: "Säkerhetsrättning för Home Assistant är inte tillgänglig ännu"
+      waiting_body: |-
+        Home Assistant Core {installed} påverkas av ett säkerhetsproblem, men rättningen ({required}) finns inte som uppdatering ännu (senaste version: {latest}). Den installeras så snart den finns.
+
+        {reasons}
+      error_title: "Automatiska säkerhetsuppdateringar kunde inte kontrollera"
+      error_body: "Kunde inte läsa: {sources}. Ingenting installerades. Kontrollera att paketet ha_security_auto_update.yaml är installerat och att Home Assistant når internet."
+      no_fix: "ingen rättning ännu"
+      affected_title: "Säkerhetsproblem i Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} påverkas av ett säkerhetsproblem, rättat i {required}. Den här automatiseringen har inte installerat något.
+
+        {reasons}
+    tr:
+      install_title: "Home Assistant güvenlik güncellemesi yükleniyor"
+      install_body: |-
+        Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor. {latest} şimdi yükleniyor ({required} sürümünde düzeltildi). Home Assistant yeniden başlatılacak.
+
+        {reasons}
+      dryrun_title: "Home Assistant güvenlik güncellemesi mevcut"
+      dryrun_body: |-
+        Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor. {latest} güncellemesi düzeltmeyi içeriyor ({required} sürümünde düzeltildi). Yalnızca bildir modu açık, bu yüzden hiçbir şey yüklenmedi.
+
+        {reasons}
+      waiting_title: "Home Assistant güvenlik düzeltmesi henüz mevcut değil"
+      waiting_body: |-
+        Home Assistant Core {installed} bir güvenlik sorunundan etkileniyor, ancak düzeltme ({required}) henüz güncelleme olarak mevcut değil (en son sürüm: {latest}). Mevcut olur olmaz yüklenecek.
+
+        {reasons}
+      error_title: "Otomatik güvenlik güncellemesi kontrol yapamadı"
+      error_body: "Okunamadı: {sources}. Hiçbir şey yüklenmedi. ha_security_auto_update.yaml package'ının yüklü olduğunu ve Home Assistant'ın internete erişebildiğini kontrol edin."
+      no_fix: "henüz düzeltme yok"
+      affected_title: "Home Assistant'ta güvenlik sorunu"
+      affected_body: |-
+        Home Assistant Core {installed}, {required} sürümünde düzeltilmiş bir güvenlik sorunundan etkileniyor. Bu otomasyon hiçbir şey yüklemedi.
+
+        {reasons}
+    uk:
+      install_title: "Встановлюється оновлення безпеки Home Assistant"
+      install_body: |-
+        Home Assistant Core {installed} має проблему безпеки. Зараз встановлюється {latest} (виправлено в {required}). Home Assistant буде перезапущено.
+
+        {reasons}
+      dryrun_title: "Доступне оновлення безпеки Home Assistant"
+      dryrun_body: |-
+        Home Assistant Core {installed} має проблему безпеки. Оновлення {latest} містить виправлення (виправлено в {required}). Увімкнено режим «Лише сповіщати», тому нічого не встановлено.
+
+        {reasons}
+      waiting_title: "Виправлення безпеки Home Assistant ще недоступне"
+      waiting_body: |-
+        Home Assistant Core {installed} має проблему безпеки, але виправлення ({required}) ще недоступне як оновлення (остання версія: {latest}). Його буде встановлено, щойно воно стане доступним.
+
+        {reasons}
+      error_title: "Автоматичне оновлення безпеки не змогло виконати перевірку"
+      error_body: "Не вдалося прочитати: {sources}. Нічого не встановлено. Перевірте, що package ha_security_auto_update.yaml встановлено і Home Assistant має доступ до інтернету."
+      no_fix: "виправлення ще немає"
+      affected_title: "Проблема безпеки в Home Assistant"
+      affected_body: |-
+        Home Assistant Core {installed} має проблему безпеки, виправлену в {required}. Ця автоматизація нічого не встановила.
+
+        {reasons}
+    zh-Hans:
+      install_title: "正在安装 Home Assistant 安全更新"
+      install_body: |-
+        Home Assistant Core {installed} 存在安全问题。正在安装 {latest}（已在 {required} 中修复）。Home Assistant 将会重启。
+
+        {reasons}
+      dryrun_title: "有可用的 Home Assistant 安全更新"
+      dryrun_body: |-
+        Home Assistant Core {installed} 存在安全问题。更新 {latest} 包含修复（已在 {required} 中修复）。已开启仅通知模式，因此未安装任何内容。
+
+        {reasons}
+      waiting_title: "Home Assistant 安全修复尚不可用"
+      waiting_body: |-
+        Home Assistant Core {installed} 存在安全问题，但修复（{required}）尚未作为更新提供（最新版本：{latest}）。一旦可用将立即安装。
+
+        {reasons}
+      error_title: "自动安全更新无法完成检查"
+      error_body: "无法读取：{sources}。未安装任何内容。请检查 package ha_security_auto_update.yaml 是否已安装，以及 Home Assistant 是否能访问互联网。"
+      no_fix: "暂无修复"
+      affected_title: "Home Assistant 安全问题"
+      affected_body: |-
+        Home Assistant Core {installed} 存在安全问题，已在 {required} 中修复。此自动化未安装任何内容。
+
+        {reasons}
+    zh-Hant:
+      install_title: "正在安裝 Home Assistant 安全更新"
+      install_body: |-
+        Home Assistant Core {installed} 存在安全問題。正在安裝 {latest}（已於 {required} 修正）。Home Assistant 將會重新啟動。
+
+        {reasons}
+      dryrun_title: "有可用的 Home Assistant 安全更新"
+      dryrun_body: |-
+        Home Assistant Core {installed} 存在安全問題。更新 {latest} 包含修正（已於 {required} 修正）。已開啟僅通知模式，因此未安裝任何內容。
+
+        {reasons}
+      waiting_title: "Home Assistant 安全修正尚不可用"
+      waiting_body: |-
+        Home Assistant Core {installed} 存在安全問題，但修正（{required}）尚未以更新形式提供（最新版本：{latest}）。一旦可用將立即安裝。
+
+        {reasons}
+      error_title: "自動安全更新無法完成檢查"
+      error_body: "無法讀取：{sources}。未安裝任何內容。請確認 package ha_security_auto_update.yaml 已安裝，且 Home Assistant 能連上網際網路。"
+      no_fix: "尚無修正"
+      affected_title: "Home Assistant 安全問題"
+      affected_body: |-
+        Home Assistant Core {installed} 存在安全問題，已於 {required} 修正。此自動化未安裝任何內容。
+
+        {reasons}
+  t: "{{ messages[language] if language in messages else messages['en'] }}"
+
+actions:
+  # Give update entities time to load after a restart.
+  - if:
+      - condition: template
+        value_template: "{{ trigger is defined and trigger.id == 'start' }}"
+    then:
+      - delay: "00:02:00"
+
+  - variables:
+      source_is_update: "{{ version_entity.startswith('update.') }}"
+      installed: >-
+        {{ (state_attr(version_entity, 'installed_version') if source_is_update else states(version_entity))
+           | default('', true) | string }}
+  - condition: template
+    value_template: "{{ installed not in ['', 'None', 'unknown', 'unavailable'] }}"
+
+  # --- Source 1: official Home Assistant alerts feed -----------------------
+  - if:
+      - condition: template
+        value_template: "{{ use_alerts }}"
+    then:
+      - action: rest_command.ha_security_auto_update_alerts
+        response_variable: alerts_resp
+        continue_on_error: true
+
+  # --- Source 2: GitHub-reviewed security advisories (CVE) -----------------
+  - if:
+      - condition: template
+        value_template: "{{ use_advisories }}"
+    then:
+      - action: rest_command.ha_security_auto_update_advisories
+        data:
+          version: "{{ installed }}"
+        response_variable: advisories_resp
+        continue_on_error: true
+
+  # Parse the responses. JSON served with another content type arrives as text.
+  - variables:
+      alerts_data: >-
+        {% set c = alerts_resp.content if alerts_resp is defined and alerts_resp.status == 200 else none %}
+        {{ {'v': c | from_json(default=none) if c is string else c} }}
+      advisories_data: >-
+        {% set c = advisories_resp.content if advisories_resp is defined and advisories_resp.status == 200 else none %}
+        {{ {'v': c | from_json(default=none) if c is string else c} }}
+  - variables:
+      alerts_ok: "{{ not use_alerts or alerts_data.v is list }}"
+      advisories_ok: "{{ not use_advisories or advisories_data.v is list }}"
+      # Rule 1: an alert for Home Assistant Core itself (package "homeassistant")
+      # whose resolved_in_version is newer than the installed version.
+      alert_hits: >-
+        {% set ns = namespace(hits=[]) %}
+        {% if use_alerts and alerts_ok %}
+          {% for a in alerts_data.v if a is mapping %}
+            {% set ha = a.homeassistant if a.homeassistant is defined and a.homeassistant is mapping else {} %}
+            {% set pkgs = (a.integrations if a.integrations is defined and a.integrations is list else [])
+                 | select('mapping') | selectattr('package', 'defined') | map(attribute='package') | list %}
+            {% if 'homeassistant' in pkgs and ha.resolved_in_version is defined
+                  and version(installed) < version(ha.resolved_in_version | string)
+                  and (ha.affected_from_version is not defined
+                       or version(installed) >= version(ha.affected_from_version | string)) %}
+              {% set ns.hits = ns.hits + [{
+                   'source': 'alert',
+                   'id': a.id | default('alert') | string,
+                   'title': a.title | default(a.id) | string,
+                   'fixed': ha.resolved_in_version | string }] %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.hits }}
+      # Rule 2: a reviewed, non-withdrawn GitHub advisory with a CVE ID and a
+      # severity at or above the threshold, affecting the installed version.
+      advisory_hits: >-
+        {% set severities = ['critical'] if min_severity == 'critical' else ['high', 'critical'] %}
+        {% set ns = namespace(hits=[]) %}
+        {% if use_advisories and advisories_ok %}
+          {% for a in advisories_data.v if a is mapping %}
+            {% if a.cve_id and a.withdrawn_at is none and (a.severity | string | lower) in severities %}
+              {% for v in a.vulnerabilities | default([]) if v is mapping and v.package is mapping
+                   and v.package.ecosystem == 'pip' and (v.package.name | string | lower) == 'homeassistant' %}
+                {% set fixed = v.first_patched_version %}
+                {% if fixed is none or version(installed) < version(fixed | string) %}
+                  {% set ns.hits = ns.hits + [{
+                       'source': 'advisory',
+                       'id': a.cve_id | string,
+                       'title': (a.summary | default(a.ghsa_id)) | string,
+                       'fixed': (fixed | string) if fixed is not none else none }] %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.hits }}
+
+  - variables:
+      hits: "{{ alert_hits + advisory_hits }}"
+      # Wrapped in a mapping so that a version such as "2026.10" is never parsed as a number.
+      required: >-
+        {% set ns = namespace(v='') %}
+        {% for h in hits if h.fixed is not none %}
+          {% if ns.v == '' or version(h.fixed) > version(ns.v) %}{% set ns.v = h.fixed %}{% endif %}
+        {% endfor %}
+        {{ {'v': ns.v} }}
+      latest: >-
+        {{ (state_attr(version_entity, 'latest_version') if source_is_update else '') | default('', true) | string }}
+      fix_available: >-
+        {{ required.v != '' and latest not in ['', 'None'] and version(latest) >= version(required.v) }}
+      supports_backup: >-
+        {{ (state_attr(version_entity, 'supported_features') | int(0)) | bitwise_and(8) > 0 }}
+      reasons: >-
+        {% set ns = namespace(lines=[]) %}
+        {% for h in hits %}
+          {% set ns.lines = ns.lines + ['- ' ~ h.id ~ ': ' ~ h.title ~ ' → ' ~ (h.fixed if h.fixed is not none else t.no_fix)] %}
+        {% endfor %}
+        {{ ns.lines | join('\n') }}
+      sources_failed: >-
+        {{ ([] if alerts_ok else ['alerts.home-assistant.io'])
+           + ([] if advisories_ok else ['api.github.com/advisories']) }}
+
+  # A source that cannot be read is reported. Missing data never installs anything.
+  - if:
+      - condition: template
+        value_template: "{{ sources_failed | length > 0 }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notification_id }}_error"
+          title: "{{ t.error_title }}"
+          message: "{{ t.error_body | replace('{sources}', sources_failed | join(', ')) }}"
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ notification_id }}_error"
+
+  # Nothing affects the installed version: clear the notification and the memory.
+  - if:
+      - condition: template
+        value_template: "{{ hits | length == 0 }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ notification_id }}"
+      - if:
+          - condition: template
+            value_template: "{{ memory != '' and states(memory) not in ['', 'unknown', 'unavailable'] }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ memory }}"
+            data:
+              value: ""
+      - stop: Nothing affects the installed version.
+
+  # Something affects the installed version. Decide the stage.
+  - variables:
+      can_install: >-
+        {{ fix_action == 'install' and source_is_update and fix_available
+           and is_state(version_entity, 'on') and not state_attr(version_entity, 'in_progress') }}
+      stage: >-
+        {% if fix_action == 'install' and source_is_update %}{{ 'install' if can_install else 'waiting' }}
+        {%- elif fix_action == 'notify' and source_is_update %}{{ 'available' if fix_available else 'waiting' }}
+        {%- elif fix_action == 'custom' %}custom
+        {%- else %}affected{% endif %}
+      fingerprint: >-
+        {% set fp = stage ~ '|' ~ required.v ~ '|' ~ (hits | length) ~ '|'
+                    ~ (hits | map(attribute='id') | sort | join(',')) %}
+        {{ fp[:(state_attr(memory, 'max') | int(100)) if memory != '' else 255] }}
+      already_handled: "{{ memory != '' and states(memory) == fingerprint }}"
+  - variables:
+      text_key: "{{ {'install': 'install', 'waiting': 'waiting', 'available': 'dryrun'}.get(stage, 'affected') }}"
+      notify_title: "{{ t[text_key ~ '_title'] }}"
+      notify_message: >-
+        {{ t[text_key ~ '_body']
+           | replace('{installed}', installed)
+           | replace('{latest}', latest if latest not in ['', 'None'] else '-')
+           | replace('{required}', required.v if required.v != '' else t.no_fix)
+           | replace('{reasons}', reasons) }}
+
+  # The notification inside Home Assistant is replaced, never duplicated.
+  - action: persistent_notification.create
+    data:
+      notification_id: "{{ notification_id }}"
+      title: "{{ notify_title }}"
+      message: "{{ notify_message }}"
+
+  # "My actions" run once per new situation (or at every check without a memory helper).
+  - if:
+      - condition: template
+        value_template: "{{ not already_handled }}"
+    then:
+      - choose:
+          - conditions: []
+            sequence: !input custom_actions
+      - if:
+          - condition: template
+            value_template: "{{ memory != '' }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ memory }}"
+            data:
+              value: "{{ fingerprint }}"
+
+  - if:
+      - condition: template
+        value_template: "{{ stage == 'install' }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ do_backup and supports_backup }}"
+        then:
+          - action: update.install
+            target:
+              entity_id: "{{ version_entity }}"
+            data:
+              backup: true
+        else:
+          - action: update.install
+            target:
+              entity_id: "{{ version_entity }}"

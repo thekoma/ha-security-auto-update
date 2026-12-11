@@ -21,7 +21,5 @@ jobs:
           python-version: "3.14"
       - name: Install
         run: uv venv && uv pip install pytest-homeassistant-custom-component pyyaml
-      - name: Generated files are up to date
-        run: .venv/bin/python scripts/build.py --check
-      - name: Run blueprints in Home Assistant
+      - name: Run the blueprint in Home Assistant
         run: .venv/bin/python -m pytest -q
